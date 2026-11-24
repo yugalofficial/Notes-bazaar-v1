@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Clock, ArrowRight, MessageCircle, X } from 'lucide-react';
-import { db } from '../firebase';
-import { doc, getDoc } from 'firebase/firestore';
+import { apiClient } from '../utils/apiClient';
 import { SiteSettings } from '../types';
 
 export const CampaignCountdownBanner: React.FC = () => {
@@ -11,17 +10,10 @@ export const CampaignCountdownBanner: React.FC = () => {
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
-    const loadSettings = async () => {
-      try {
-        const snap = await getDoc(doc(db, 'settings', 'main'));
-        if (snap.exists()) {
-          setSettings(snap.data() as SiteSettings);
-        }
-      } catch {
-        // Ignore silent offline read
-      }
-    };
-    loadSettings();
+    apiClient
+      .getPublicSettings()
+      .then((s) => setSettings(s))
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -35,7 +27,6 @@ export const CampaignCountdownBanner: React.FC = () => {
       setRemainingMs(0);
       return;
     }
-
     const updateTick = () => {
       const diff = targetMs - Date.now();
       setRemainingMs(diff > 0 ? diff : 0);
@@ -58,14 +49,14 @@ export const CampaignCountdownBanner: React.FC = () => {
 
   const targetHref = settings.campaign_product_id
     ? `/product/${settings.campaign_product_id}`
-    : '/shop';
+    : '/product/NB-STATIC-GK-2026';
 
   return (
-    <div className="bg-slate-900 dark:bg-slate-950 text-white border-b border-slate-800 px-4 py-2.5 text-xs">
-      <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3 font-medium">
+    <div className="bg-[#0B1F3A] text-white border-b border-slate-800 px-4 py-2 text-xs">
+      <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 font-medium">
           {hasValidCountdown && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-amber-500/20 text-amber-300 font-mono font-bold border border-amber-500/30 tabular-nums">
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-mono font-bold tabular-nums">
               <Clock size={12} />
               {days > 0 ? `${days}d ` : ''}
               {String(hours).padStart(2, '0')}h:{String(mins).padStart(2, '0')}m:{String(secs).padStart(2, '0')}s
@@ -73,8 +64,8 @@ export const CampaignCountdownBanner: React.FC = () => {
           )}
           <span className="text-slate-100">{bannerText}</span>
           {settings.promo_code && Number(settings.promo_discount_percent) > 0 && (
-            <span className="px-2 py-0.5 bg-emerald-500/20 text-emerald-300 rounded font-mono font-bold border border-emerald-500/30">
-              CODE: {settings.promo_code} ({settings.promo_discount_percent}% OFF)
+            <span className="font-mono font-bold text-emerald-300">
+              · Code: {settings.promo_code} ({settings.promo_discount_percent}% OFF)
             </span>
           )}
         </div>
@@ -82,9 +73,9 @@ export const CampaignCountdownBanner: React.FC = () => {
         <div className="flex items-center gap-3 ml-auto">
           <Link
             to={targetHref}
-            className="inline-flex items-center gap-1 font-bold text-teal-300 hover:text-teal-200 transition-colors"
+            className="inline-flex items-center gap-1 font-bold text-amber-300 hover:text-amber-200 transition-colors whitespace-nowrap"
           >
-            View Offer <ArrowRight size={13} />
+            View Notes <ArrowRight size={13} />
           </Link>
           <button
             onClick={() => setDismissed(true)}
@@ -104,21 +95,13 @@ export const WhatsAppSupportButton: React.FC = () => {
   const { pathname } = useLocation();
 
   useEffect(() => {
-    const loadWhatsApp = async () => {
-      try {
-        const snap = await getDoc(doc(db, 'settings', 'main'));
-        if (snap.exists()) {
-          const d = snap.data() as SiteSettings;
-          const clean = String(d.whatsapp_number || '').replace(/[^0-9]/g, '');
-          if (clean.length >= 10) {
-            setWhatsappNumber(clean);
-          }
-        }
-      } catch {
-        // Ignore silent failure
-      }
-    };
-    loadWhatsApp();
+    apiClient
+      .getPublicSettings()
+      .then((s) => {
+        const clean = String(s.whatsapp_number || '').replace(/[^0-9]/g, '');
+        if (clean.length >= 10) setWhatsappNumber(clean);
+      })
+      .catch(() => {});
   }, []);
 
   if (!whatsappNumber) return null;
@@ -126,7 +109,7 @@ export const WhatsAppSupportButton: React.FC = () => {
   const isProductRoute = pathname.startsWith('/product/');
   const mobileBottomClass = isProductRoute ? 'bottom-[142px]' : 'bottom-[78px]';
   const waHref = `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(
-    'Hello NotesBazaar Support, I have a question regarding study material PDFs / order verification.'
+    'Hello NotesBazaar Support, I need assistance with study material PDFs or order verification.'
   )}`;
 
   return (

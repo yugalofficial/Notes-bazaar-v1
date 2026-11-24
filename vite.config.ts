@@ -80,7 +80,6 @@ export default defineConfig(({ command, mode }) => {
         output: {
           manualChunks: {
             'react-vendor': ['react', 'react-dom', 'react-router-dom'],
-            'firebase-vendor': ['firebase/app', 'firebase/auth', 'firebase/firestore', 'firebase/storage'],
             'motion-icons': ['motion', 'lucide-react'],
             'charts-pdf': ['recharts', 'jspdf', 'html2canvas'],
           },
@@ -137,13 +136,13 @@ export default defineConfig(({ command, mode }) => {
           skipWaiting: true,
           runtimeCaching: [
             {
-              urlPattern: /^https:\/\/firestore\.googleapis\.com\/.*/i,
+              urlPattern: /^https:\/\/(script\.google\.com|script\.googleusercontent\.com)\/.*/i,
               handler: 'StaleWhileRevalidate',
               options: {
-                cacheName: 'firestore-data-cache',
+                cacheName: 'notesbazaar-appscript-api-cache',
                 expiration: {
-                  maxEntries: 120,
-                  maxAgeSeconds: 60 * 60 * 24 * 7,
+                  maxEntries: 80,
+                  maxAgeSeconds: 60 * 60 * 24,
                 },
                 cacheableResponse: {
                   statuses: [0, 200],

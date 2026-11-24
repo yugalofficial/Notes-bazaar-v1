@@ -1,8 +1,5 @@
 import React, { useState, useEffect, useRef, Suspense, lazy, Component, ErrorInfo, ReactNode } from 'react';
 import { HashRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import { auth, db } from './firebase';
-import { onAuthStateChanged } from 'firebase/auth';
-import { doc, getDoc, setDoc, collection, getDocs, query, where } from 'firebase/firestore';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
 import PurchaseToast from './components/PurchaseToast';
@@ -12,9 +9,8 @@ import { NotesBazaarLogo } from './components/NotesBazaarLogo';
 import Home from './pages/Home';
 import Login from './pages/Login';
 import Register from './pages/Register';
-import { User, ExamType } from './types';
-import { BUILTIN_CATALOG_NOTES, getSessionUser, saveSessionUser } from './utils/appScriptService';
-import { isFounderEmail } from './utils/security';
+import { User } from './types';
+import { apiClient, AUTH_CHANGE_EVENT, getCachedUser } from './utils/apiClient';
 import { applySeoMetadata, getRouteSeo } from './utils/seo';
 import { motion, useScroll, useSpring, AnimatePresence } from 'motion/react';
 import { ArrowUp } from 'lucide-react';
@@ -138,160 +134,49 @@ const RouteFallbackSpinner = () => (
 );
 
 const App: React.FC = () => {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<User | null>(() => getCachedUser());
   const [authChecking, setAuthChecking] = useState(true);
   const mountedRef = useRef(true);
 
   useEffect(() => {
     mountedRef.current = true;
 
-    try {
-      const sessionUser = getSessionUser();
-      if (sessionUser && mountedRef.current) {
-        setUser(sessionUser);
-        setAuthChecking(false);
-      }
-    } catch {}
-
-    const failsafeTimer = setTimeout(() => {
+    const handleAuthEvent = (e: Event) => {
+      const detail = (e as CustomEvent<User | null>).detail;
       if (mountedRef.current) {
-        setAuthChecking(false);
+        setUser(detail || null);
       }
-    }, 1000);
+    };
 
-    let unsubscribe = () => {};
-    try {
-      unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
-        if (firebaseUser && mountedRef.current) {
-          await mapFirebaseUserToAppUser(firebaseUser);
-        } else if (mountedRef.current) {
-          const su = getSessionUser();
-          setUser(su || null);
+    window.addEventListener(AUTH_CHANGE_EVENT, handleAuthEvent);
+
+    const verifySession = async () => {
+      try {
+        const verifiedUser = await apiClient.getCurrentSession();
+        if (mountedRef.current) {
+          setUser(verifiedUser);
+        }
+      } catch {
+        // Keep cached user only if offline
+      } finally {
+        if (mountedRef.current) {
           setAuthChecking(false);
         }
-      });
-    } catch (e) {
-      console.warn('Auth state listener initialization warning:', e);
-      setAuthChecking(false);
-    }
+      }
+    };
+
+    verifySession();
 
     return () => {
       mountedRef.current = false;
-      clearTimeout(failsafeTimer);
-      unsubscribe();
+      window.removeEventListener(AUTH_CHANGE_EVENT, handleAuthEvent);
     };
   }, []);
 
-  const seedInitialDataForFounder = async () => {
-    try {
-      const productsRef = collection(db, 'products');
-      const snapshot = await getDocs(productsRef);
-      if (snapshot.empty) {
-        for (const item of BUILTIN_CATALOG_NOTES) {
-          await setDoc(doc(db, 'products', item.id), {
-            id: item.id,
-            title: item.title,
-            category: item.category,
-            exam_type: item.examType || ExamType.SSC,
-            description: item.description,
-            price: item.price,
-            original_price: item.originalPrice || item.price * 2,
-            preview_images: item.previewImages || [],
-            file_url: item.fileUrl || '',
-            pages_count: item.pagesCount || '',
-            updated_label: item.updatedLabel || '',
-            exam_suitability: item.examSuitability || [],
-            key_topics: item.keyTopics || [],
-            is_enabled: item.isEnabled !== false,
-            download_limit: item.downloadLimit || 10,
-            rating: item.rating || 0,
-            reviews_count: item.reviewsCount || 0,
-            is_bestseller: Boolean(item.isBestseller),
-            students_bought: item.studentsBought || '0',
-            created_at: new Date().toISOString(),
-          });
-        }
-      }
-    } catch {}
-  };
-
-  const mapFirebaseUserToAppUser = async (fbUser: any) => {
-    try {
-      const userDocRef = doc(db, 'users', fbUser.uid);
-      const userDoc = await getDoc(userDocRef);
-      const userData = userDoc.exists() ? userDoc.data() : {};
-
-      let purchasedIds: string[] = Array.isArray(userData.purchasedNotes) ? userData.purchasedNotes : [];
-      try {
-        const ordersRef = collection(db, 'orders');
-        const q = query(ordersRef, where('user_email', '==', fbUser.email));
-        const orderSnapshot = await getDocs(q);
-        const orderProductIds = orderSnapshot.docs
-          .filter((d) => d.data().status === 'paid')
-          .map((d) => d.data().product_id)
-          .filter(Boolean);
-        purchasedIds = Array.from(new Set([...purchasedIds, ...orderProductIds]));
-      } catch {}
-
-      const founder = isFounderEmail(fbUser.email);
-      const role: 'admin' | 'user' = founder || userData.role === 'admin' ? 'admin' : 'user';
-
-      const appUser: User = {
-        uid: fbUser.uid,
-        email: fbUser.email || '',
-        displayName: userData.displayName || fbUser.displayName || fbUser.email?.split('@')[0] || 'Aspirant',
-        role,
-        status: userData.status || 'active',
-        emailVerified: Boolean(fbUser.emailVerified),
-        purchasedNotes: purchasedIds,
-        membershipType: userData.membershipType || 'none',
-        membershipExpiry: userData.membershipExpiry,
-        referralCode: userData.referralCode || `NB-${fbUser.uid.substring(0, 6).toUpperCase()}`,
-      };
-
-      if (!userDoc.exists()) {
-        try {
-          await setDoc(userDocRef, {
-            uid: appUser.uid,
-            email: appUser.email,
-            displayName: appUser.displayName,
-            role: founder ? 'admin' : 'user',
-            status: 'active',
-            emailVerified: appUser.emailVerified,
-            purchasedNotes: appUser.purchasedNotes,
-            membershipType: appUser.membershipType,
-            referralCode: appUser.referralCode,
-            createdAt: new Date().toISOString(),
-          });
-        } catch (createErr) {
-          console.warn('User profile sync note:', createErr);
-        }
-      }
-
-      if (founder) {
-        try {
-          await setDoc(
-            doc(db, 'admins', fbUser.uid),
-            {
-              uid: fbUser.uid,
-              email: appUser.email,
-              grantedAt: new Date().toISOString(),
-            },
-            { merge: true }
-          );
-        } catch {}
-        seedInitialDataForFounder();
-      }
-
-      saveSessionUser(appUser);
-      if (mountedRef.current) {
-        setUser(appUser);
-        setAuthChecking(false);
-      }
-    } catch (error) {
-      console.warn('User auth resolution finished with fallback:', error);
-      if (mountedRef.current) setAuthChecking(false);
-    }
+  const renderDashboardRoute = (initialSection?: 'overview' | 'library' | 'orders' | 'downloads' | 'profile' | 'support') => {
+    if (authChecking && !user) return <RouteFallbackSpinner />;
+    if (!user) return <Navigate to="/login" replace />;
+    return <Dashboard user={user} initialSection={initialSection} />;
   };
 
   return (
@@ -299,7 +184,7 @@ const App: React.FC = () => {
       <HashRouter>
         <ScrollToTopAndSeo />
         <ScrollProgressAndTopBtn />
-        <div className="flex flex-col min-h-screen w-full overflow-x-clip">
+        <div className="flex flex-col min-h-screen w-full overflow-x-clip bg-[#FAFBFD] dark:bg-slate-950 text-slate-900 dark:text-slate-100">
           <OfflineIndicator />
           <CampaignCountdownBanner />
           <Navbar user={user} />
@@ -316,31 +201,28 @@ const App: React.FC = () => {
                 <Route path="/privacy" element={<Privacy />} />
                 <Route path="/terms" element={<Terms />} />
 
-                <Route path="/login" element={user ? <Navigate to="/dashboard" /> : <Login />} />
-                <Route path="/register" element={user ? <Navigate to="/dashboard" /> : <Register />} />
+                <Route path="/login" element={user ? <Navigate to="/dashboard" replace /> : <Login />} />
+                <Route path="/register" element={user ? <Navigate to="/dashboard" replace /> : <Register />} />
                 <Route path="/admin-login" element={<AdminLogin user={user} />} />
 
-                <Route
-                  path="/dashboard"
-                  element={
-                    authChecking ? (
-                      <RouteFallbackSpinner />
-                    ) : user ? (
-                      <Dashboard user={user} />
-                    ) : (
-                      <Navigate to="/login" />
-                    )
-                  }
-                />
+                {/* Customer Dashboard & Dedicated Sub-Routes */}
+                <Route path="/dashboard" element={renderDashboardRoute('overview')} />
+                <Route path="/dashboard/library" element={renderDashboardRoute('library')} />
+                <Route path="/dashboard/orders" element={renderDashboardRoute('orders')} />
+                <Route path="/dashboard/downloads" element={renderDashboardRoute('downloads')} />
+                <Route path="/dashboard/profile" element={renderDashboardRoute('profile')} />
+                <Route path="/dashboard/support" element={renderDashboardRoute('support')} />
+
+                {/* Protected Admin Portal */}
                 <Route
                   path="/admin/*"
                   element={
-                    authChecking ? (
+                    authChecking && !user ? (
                       <RouteFallbackSpinner />
                     ) : user?.role === 'admin' ? (
                       <AdminDashboard user={user} />
                     ) : (
-                      <Navigate to="/admin-login" />
+                      <Navigate to="/admin-login" replace />
                     )
                   }
                 />

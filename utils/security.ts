@@ -202,8 +202,8 @@ export function sanitizePlainText(input: string, maxLen = 500): string {
 }
 
 /**
- * Compresses an uploaded preview image file into a crisp WebP/JPEG data URL
- * so preview sheets stay compact even if Firebase Storage bucket rules are restricted.
+ * Compresses an uploaded preview image file into a crisp JPEG data URL
+ * so preview sheets stay compact for fast loading across all devices.
  */
 export function compressImageFileToDataUrl(file: File, maxWidth = 1100, quality = 0.82): Promise<string> {
   return new Promise((resolve, reject) => {

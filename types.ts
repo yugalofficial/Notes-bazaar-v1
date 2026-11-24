@@ -18,13 +18,17 @@ export interface Note {
   title: string;
   category: string;
   examType: ExamType;
+  productType?: string;
   description: string;
   price: number;
   originalPrice?: number;
+  currency?: string;
   previewImages: string[];
-  fileUrl: string; // PDF download URL or empty string if awaiting admin upload
+  fileUrl: string; // Empty publicly when backed by private Drive; downloads use authorized endpoint
+  driveFileId?: string;
   fileName?: string;
   fileSizeLabel?: string;
+  fileStatus?: 'ready' | 'file_pending';
   rating: number;
   reviewsCount: number;
   isBestseller: boolean;
@@ -49,6 +53,7 @@ export interface User {
   membershipType: 'none' | 'basic' | 'pro' | 'elite';
   membershipExpiry?: number;
   referralCode?: string;
+  phone?: string;
   status?: 'active' | 'suspended';
   emailVerified?: boolean;
   createdAt?: string;
@@ -63,7 +68,9 @@ export interface Order {
   subtotal?: number;
   discount_amount?: number;
   coupon_code?: string;
+  currency?: string;
   status: 'paid' | 'pending' | 'failed' | 'refunded';
+  delivery_status?: 'pending' | 'delivered' | 'awaiting_pdf' | 'revoked';
   product_id: string;
   product_title?: string;
   payment_id: string;
@@ -77,6 +84,16 @@ export interface Order {
   refund_reason?: string;
   created_at: string;
   updated_at?: string;
+}
+
+export interface LibraryItem {
+  entitlementId: string;
+  orderId: string;
+  grantedAt: string;
+  downloadCount: number;
+  downloadLimit: number;
+  lastDownloadedAt?: string;
+  product: Note;
 }
 
 export interface Coupon {
@@ -133,25 +150,20 @@ export interface SupportTicket {
 }
 
 export interface SiteSettings {
+  business_name?: string;
+  brand_tagline?: string;
+  website_url?: string;
   razorpay_key: string;
-  razorpay_mode?: 'demo' | 'live';
-  paypal_client_id: string;
+  razorpay_mode?: 'test' | 'demo' | 'live';
+  razorpay_configured?: boolean;
+  paypal_client_id?: string;
   enable_razorpay: boolean;
-  enable_paypal: boolean;
+  enable_paypal?: boolean;
+  appscript_api_url?: string;
   appscript_webhook_url?: string;
-  appscript_auth_token?: string;
-  emailjs_service_id?: string;
-  emailjs_template_id?: string;
-  emailjs_public_key?: string;
-  firebase_api_key?: string;
-  firebase_auth_domain?: string;
-  firebase_project_id?: string;
-  firebase_storage_bucket?: string;
-  firebase_messaging_sender_id?: string;
-  firebase_app_id?: string;
+  download_limit_default?: number;
   hero_title?: string;
   hero_subtitle?: string;
-  brand_tagline?: string;
   announcement_enabled?: boolean;
   announcement_text?: string;
   campaign_title?: string;
@@ -185,4 +197,54 @@ export interface ActivityLog {
   action: string;
   details: string;
   createdAt: string;
+}
+
+export interface ApiResponse<T = any> {
+  success: boolean;
+  message: string;
+  data: T | null;
+  error: string | null;
+}
+
+export interface BackendSetupHealth {
+  healthy: boolean;
+  backendType?: 'apps_script' | 'local_express';
+  spreadsheetUrl?: string;
+  privateDriveFolderUrl?: string;
+  missingTabs?: string[];
+  totalTabs?: number;
+  razorpayConfigured?: boolean;
+  razorpayMode?: string;
+  flagshipProductReady?: boolean;
+  flagshipPdfAttached?: boolean;
+  mailRemainingDailyQuota?: number;
+  checkedAt?: string;
+}
+
+export interface AdminDashboardData {
+  metrics: {
+    grossSales: number;
+    netSales: number;
+    refundedAmount: number;
+    totalOrders: number;
+    paidOrders: number;
+    pendingOrders: number;
+    failedOrders: number;
+    refundedOrders: number;
+    totalCustomers: number;
+    totalProducts: number;
+    totalDownloads: number;
+    openTickets: number;
+  };
+  dailySeries: Array<{ date: string; revenue: number }>;
+  productRevenue: Record<string, number>;
+  products: Note[];
+  orders: Order[];
+  payments: any[];
+  customers: User[];
+  coupons: any[];
+  campaigns: any[];
+  tickets: any[];
+  auditLogs: ActivityLog[];
+  setup: BackendSetupHealth;
 }

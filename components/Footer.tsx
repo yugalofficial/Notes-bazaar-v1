@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { Send, Mail, Shield, CheckCircle2, BookOpen, MessageSquare } from 'lucide-react';
-import { db } from '../firebase';
-import { doc, getDoc } from 'firebase/firestore';
+import { apiClient } from '../utils/apiClient';
 import { SiteSettings } from '../types';
 import { NotesBazaarLogo } from './NotesBazaarLogo';
 
@@ -12,18 +11,10 @@ const Footer: React.FC = () => {
   const [subscribed, setSubscribed] = useState(false);
 
   useEffect(() => {
-    const fetchSettings = async () => {
-      try {
-        const docRef = doc(db, 'settings', 'main');
-        const docSnap = await getDoc(docRef);
-        if (docSnap.exists()) {
-          setSettings(docSnap.data() as SiteSettings);
-        }
-      } catch (e) {
-        console.warn("Could not load settings in Footer:", e);
-      }
-    };
-    fetchSettings();
+    apiClient
+      .getPublicSettings()
+      .then((s) => setSettings(s))
+      .catch(() => {});
   }, []);
 
   const handleSubscribe = (e: React.FormEvent) => {
@@ -31,22 +22,21 @@ const Footer: React.FC = () => {
     if (!newsletterEmail.trim() || !newsletterEmail.includes('@')) return;
     try {
       localStorage.setItem('notesbazaar_newsletter_email', newsletterEmail.trim());
-    } catch (err) {}
+    } catch {}
     setSubscribed(true);
     setNewsletterEmail('');
     setTimeout(() => setSubscribed(false), 4000);
   };
 
   return (
-    <footer className="bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 pt-16 pb-24 md:pb-12 transition-colors duration-300">
+    <footer className="bg-white dark:bg-slate-900 border-t border-slate-200/80 dark:border-slate-800 pt-14 pb-24 md:pb-12 transition-colors duration-300">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-12 mb-14">
-          {/* Brand */}
-          <div className="space-y-5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-10 mb-12">
+          <div className="space-y-4">
             <Link to="/" className="flex items-center gap-3 group">
               <NotesBazaarLogo
                 variant="seal"
-                size={54}
+                size={48}
                 className="drop-shadow-sm group-hover:scale-105 transition-transform duration-300 shrink-0"
               />
               <div>
@@ -54,58 +44,55 @@ const Footer: React.FC = () => {
                   Notes<span className="text-primary">Bazaar</span>
                 </span>
                 <span className="text-[11px] font-semibold text-blue-700 dark:text-blue-400">
-                  Your Study Partner
+                  {settings?.brand_tagline || 'Your Success Partner'}
                 </span>
               </div>
             </Link>
             <p className="text-slate-500 dark:text-slate-400 leading-relaxed text-sm">
-              {settings?.brand_tagline ||
-                'Your one-stop destination for concise, exam-oriented handwritten notes for SSC, Banking, UPSC, and Government Exams.'}
+              Concise, exam-oriented digital PDF study notes for SSC, Railways, Banking, State PSC, and competitive
+              government examinations.
             </p>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5">
               <Link
                 to="/shop"
-                className="px-3.5 py-2 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-xl text-xs font-semibold hover:bg-primary hover:text-white transition-all flex items-center gap-1.5"
+                className="px-3.5 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold hover:bg-primary hover:text-white transition-colors flex items-center gap-1.5"
               >
                 <BookOpen size={14} /> Library
               </Link>
               <Link
                 to="/contact"
-                className="px-3.5 py-2 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-xl text-xs font-semibold hover:bg-primary hover:text-white transition-all flex items-center gap-1.5"
+                className="px-3.5 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold hover:bg-primary hover:text-white transition-colors flex items-center gap-1.5"
               >
                 <MessageSquare size={14} /> Support
               </Link>
             </div>
           </div>
 
-          {/* Quick Links */}
           <div>
-            <h4 className="font-bold mb-5 text-slate-900 dark:text-white uppercase text-xs tracking-widest">Company</h4>
-            <ul className="space-y-3.5 text-sm font-medium text-slate-500 dark:text-slate-400">
-              <li><Link to="/about" className="hover:text-primary transition-colors">About Our Mission</Link></li>
-              <li><Link to="/contact" className="hover:text-primary transition-colors">Contact Support</Link></li>
+            <h4 className="font-bold mb-4 text-slate-900 dark:text-white uppercase text-xs tracking-wider">Platform</h4>
+            <ul className="space-y-3 text-sm font-medium text-slate-500 dark:text-slate-400">
+              <li><Link to="/about" className="hover:text-primary transition-colors">About NotesBazaar</Link></li>
+              <li><Link to="/contact" className="hover:text-primary transition-colors">Customer Support</Link></li>
               <li><Link to="/privacy" className="hover:text-primary transition-colors">Privacy Policy</Link></li>
-              <li><Link to="/terms" className="hover:text-primary transition-colors">Terms of Service</Link></li>
-              <li><Link to="/admin-login" className="hover:text-primary transition-colors">Admin Portal Login</Link></li>
+              <li><Link to="/terms" className="hover:text-primary transition-colors">Terms &amp; Refund Policy</Link></li>
+              <li><Link to="/admin-login" className="hover:text-primary transition-colors">Admin Portal</Link></li>
             </ul>
           </div>
 
-          {/* Categories */}
           <div>
-            <h4 className="font-bold mb-5 text-slate-900 dark:text-white uppercase text-xs tracking-widest">Exam Hubs</h4>
-            <ul className="space-y-3.5 text-sm font-medium text-slate-500 dark:text-slate-400">
+            <h4 className="font-bold mb-4 text-slate-900 dark:text-white uppercase text-xs tracking-wider">Exam Categories</h4>
+            <ul className="space-y-3 text-sm font-medium text-slate-500 dark:text-slate-400">
               <li><Link to="/shop?exam=SSC" className="hover:text-primary transition-colors">SSC CGL &amp; CHSL</Link></li>
+              <li><Link to="/shop?exam=Railways" className="hover:text-primary transition-colors">Railways RRB NTPC</Link></li>
               <li><Link to="/shop?exam=Banking" className="hover:text-primary transition-colors">Banking &amp; IBPS</Link></li>
-              <li><Link to="/shop?exam=UPSC" className="hover:text-primary transition-colors">UPSC Civil Services</Link></li>
-              <li><Link to="/shop?exam=Railways" className="hover:text-primary transition-colors">Railways RRB</Link></li>
+              <li><Link to="/shop?exam=UPSC" className="hover:text-primary transition-colors">UPSC &amp; State PSC</Link></li>
             </ul>
           </div>
 
-          {/* Newsletter */}
           <div className="space-y-4">
-            <h4 className="font-bold text-slate-900 dark:text-white uppercase text-xs tracking-widest">Exam Alerts</h4>
+            <h4 className="font-bold text-slate-900 dark:text-white uppercase text-xs tracking-wider">Exam Alerts</h4>
             <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-              Get topper strategies, free GK capsules, and syllabus updates directly in your inbox.
+              Receive syllabus updates and new revision PDF edition announcements.
             </p>
             <form onSubmit={handleSubscribe} className="relative">
               <input
@@ -114,31 +101,31 @@ const Footer: React.FC = () => {
                 value={newsletterEmail}
                 onChange={(e) => setNewsletterEmail(e.target.value)}
                 placeholder="Enter student email"
-                className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-4 pr-12 py-3 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all"
+                className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-4 pr-12 py-3 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-primary/25 transition-all"
               />
               <button
                 type="submit"
                 aria-label="Subscribe to exam alerts"
-                className="absolute right-1.5 top-1.5 bg-gradient-to-r from-blue-700 to-emerald-600 text-white p-2 rounded-lg hover:opacity-90 transition-opacity cursor-pointer"
+                className="absolute right-1.5 top-1.5 bg-slate-900 dark:bg-blue-600 text-white p-2 rounded-lg hover:bg-blue-700 transition-colors cursor-pointer"
               >
-                <Send size={16} />
+                <Send size={15} />
               </button>
             </form>
             {subscribed && (
               <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
-                <CheckCircle2 size={14} /> Subscribed! Watch your inbox for topper prep alerts.
+                <CheckCircle2 size={14} /> Subscribed for exam updates.
               </p>
             )}
           </div>
         </div>
 
-        <div className="border-t border-slate-100 dark:border-slate-800 pt-8 flex flex-col md:flex-row justify-between items-center gap-4 text-xs font-semibold text-slate-400 uppercase tracking-wider">
-          <p>© {new Date().getFullYear()} NotesBazaar. Crack Your Exams With Us!</p>
-          <div className="flex flex-wrap items-center gap-6">
-            <span className="flex items-center gap-2">
-              <Shield size={14} className="text-primary" /> UPI · Cards · Netbanking · Razorpay
+        <div className="border-t border-slate-100 dark:border-slate-800 pt-7 flex flex-col md:flex-row justify-between items-center gap-4 text-xs font-semibold text-slate-500 dark:text-slate-400">
+          <p>© {new Date().getFullYear()} NotesBazaar · Your Success Partner</p>
+          <div className="flex flex-wrap items-center justify-center gap-5">
+            <span className="flex items-center gap-1.5">
+              <Shield size={14} className="text-emerald-600 dark:text-emerald-400" /> Verified Razorpay Checkout (UPI · Cards · NetBanking)
             </span>
-            <Link to="/contact" className="flex items-center gap-2 hover:text-primary transition-colors">
+            <Link to="/contact" className="flex items-center gap-1.5 hover:text-primary transition-colors">
               <Mail size={14} className="text-primary" /> {settings?.contact_email || 'support@notesbazaar.co'}
             </Link>
           </div>

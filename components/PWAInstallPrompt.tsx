@@ -160,7 +160,7 @@ const InstallGuideModal: React.FC<{
                 <li className="flex items-start gap-3 p-3.5 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-900/50">
                   <CheckCircle2 size={18} className="text-emerald-600 shrink-0 mt-0.5" />
                   <p className="text-xs text-emerald-900 dark:text-emerald-200 font-medium">
-                    Cached Firestore data remains readable during flaky mobile data connections.
+                    Cached study catalog data remains readable during intermittent mobile data connections.
                   </p>
                 </li>
               </ol>
@@ -343,7 +343,7 @@ export const OfflineIndicator: React.FC = () => {
         >
           <div className="max-w-7xl mx-auto px-4 py-2 flex items-center justify-center gap-2">
             <WifiOff size={14} />
-            <span>Offline Mode — Showing cached Firestore study catalog &amp; notes.</span>
+            <span>Offline Mode — Showing cached NotesBazaar study catalog &amp; notes.</span>
           </div>
         </motion.div>
       )}

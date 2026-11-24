@@ -26,7 +26,7 @@ const Privacy: React.FC = () => {
       title: 'Third-Party Services',
       icon: Globe,
       content:
-        'We use trusted payment processors like Razorpay (UPI, QR, Cards, Netbanking) and PayPal, alongside Google Authentication and Cloud Firestore. These providers operate under strict PCI-DSS and security compliance.',
+        'We use trusted payment processors like Razorpay (UPI, QR, Cards, NetBanking) alongside Google Workspace (Google Sheets & Private Google Drive via Google Apps Script) for order records and protected PDF delivery. These providers operate under strict security compliance.',
     },
     {
       title: 'Your Choices',
