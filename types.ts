@@ -59,6 +59,7 @@ export interface Note {
   examType: ExamType;
   productType?: string;
   description: string;
+  richDescription?: string;
   price: number;
   originalPrice?: number;
   currency?: string;
@@ -213,6 +214,8 @@ export interface DownloadRecord {
   downloadedAt: string;
 }
 
+export type TicketPriority = 'low' | 'medium' | 'high' | 'urgent';
+
 export interface SupportTicket {
   id: string;
   uid?: string;
@@ -222,7 +225,7 @@ export interface SupportTicket {
   message: string;
   orderId?: string;
   category?: 'payment' | 'download' | 'account' | 'general';
-  priority?: 'low' | 'medium' | 'high' | 'urgent';
+  priority?: TicketPriority;
   assignedAdmin?: string;
   internalNotes?: string;
   status: 'open' | 'in_progress' | 'resolved';
@@ -337,6 +340,19 @@ export interface DigitalFileAsset {
   updatedAt: string;
 }
 
+export interface PaymentRecord {
+  payment_record_id: string;
+  order_id: string;
+  razorpay_order_id?: string;
+  razorpay_payment_id?: string;
+  user_email: string;
+  amount_inr: number;
+  currency: string;
+  method: string;
+  status: string;
+  created_at: string;
+}
+
 export interface WebhookEventRecord {
   id: string;
   eventType: string;
@@ -429,6 +445,8 @@ export interface NewsletterSubscriber {
 export interface SystemHealthReport {
   checkedAt: string;
   apiStatus: 'online' | 'degraded';
+  nodeVersion?: string;
+  uptimeSec?: number;
   databaseFileReady: boolean;
   databaseSizeBytes: number;
   firebaseProjectId: string;
@@ -444,7 +462,7 @@ export interface SystemHealthReport {
   };
   razorpay: {
     configured: boolean;
-    mode: 'live' | 'test' | 'demo';
+    mode: 'live' | 'test' | 'demo' | 'unconfigured';
     webhookSecretConfigured: boolean;
     lastVerifiedPaymentAt: string | null;
     webhookErrorsCount: number;
@@ -456,6 +474,7 @@ export interface SystemHealthReport {
   };
   counts: {
     products: number;
+    missingFileProducts?: number;
     orders: number;
     customers: number;
     entitlements: number;
@@ -463,6 +482,7 @@ export interface SystemHealthReport {
     unreadNotifications: number;
     recentErrors: number;
   };
+  recentErrors?: Array<{ id: string; source: string; message: string; createdAt: string }>;
 }
 
 export interface ApiResponse<T = any> {
@@ -505,6 +525,7 @@ export interface AdminDashboardData {
     draftProducts?: number;
     freeDownloads?: number;
     totalDownloads: number;
+    activeEntitlements?: number;
     openTickets: number;
     averageOrderValue?: number;
     checkoutConversionRate?: number | null;
@@ -513,7 +534,7 @@ export interface AdminDashboardData {
   productRevenue: Record<string, number>;
   products: Note[];
   orders: Order[];
-  payments: any[];
+  payments: PaymentRecord[];
   webhookEvents?: WebhookEventRecord[];
   customers: User[];
   coupons: Coupon[];

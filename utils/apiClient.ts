@@ -730,6 +730,10 @@ export const apiClient = {
     return apiRequest<{ product: Note }>('adminSaveProduct', product as Record<string, any>);
   },
 
+  async adminUpsertProduct(product: Record<string, any>) {
+    return apiRequest<{ product: Note }>('adminSaveProduct', product);
+  },
+
   async adminDeleteProduct(productId: string, hardDelete = false) {
     return apiRequest('adminDeleteProduct', { productId, hardDelete });
   },
@@ -760,28 +764,72 @@ export const apiClient = {
     return apiRequest('adminUpdateOrder', params);
   },
 
+  async adminResetDownloads(orderIdOrEmail: string, _productId?: string) {
+    return apiRequest('adminUpdateOrder', {
+      orderId: orderIdOrEmail,
+      operation: 'reset_downloads',
+      reason: 'Admin reset download counter',
+    });
+  },
+
   async adminUpdateCustomer(params: {
     userId: string;
     status?: 'active' | 'suspended';
     role?: 'user' | 'admin';
+    internalNotes?: string;
     grantProductId?: string;
   }) {
     return apiRequest('adminUpdateCustomer', params);
   },
 
-  async adminManageCoupon(params: Record<string, any>) {
-    return apiRequest('adminManageCoupon', params);
+  async adminManageUser(
+    emailOrUid: string,
+    action: 'suspend' | 'activate' | 'update_notes',
+    extra?: { internalNotes?: string }
+  ) {
+    return apiRequest('adminUpdateCustomer', {
+      userId: emailOrUid,
+      ...(action === 'suspend' ? { status: 'suspended' } : {}),
+      ...(action === 'activate' ? { status: 'active' } : {}),
+      ...(extra?.internalNotes !== undefined ? { internalNotes: extra.internalNotes } : {}),
+    });
   },
 
-  async adminManageCampaign(params: Record<string, any>) {
-    return apiRequest('adminManageCampaign', params);
+  async adminManageCoupon(opOrParams: string | Record<string, any>, payload?: Record<string, any>) {
+    const body = typeof opOrParams === 'string' ? { ...(payload || {}), operation: opOrParams } : opOrParams;
+    return apiRequest('adminManageCoupon', body);
   },
 
-  async adminReplyTicket(params: { ticketId: string; adminReply: string; status: 'open' | 'in_progress' | 'resolved' }) {
+  async adminManageCampaign(opOrParams: string | Record<string, any>, payload?: Record<string, any>) {
+    const body = typeof opOrParams === 'string' ? { ...(payload || {}), operation: opOrParams } : opOrParams;
+    return apiRequest('adminManageCampaign', body);
+  },
+
+  async adminReplyTicket(params: {
+    ticketId: string;
+    adminReply: string;
+    status: 'open' | 'in_progress' | 'resolved';
+    priority?: string;
+    assignedAdmin?: string;
+    internalNotes?: string;
+  }) {
     return apiRequest('adminReplyTicket', params);
   },
 
+  async adminUpdateTicket(
+    ticketId: string,
+    status: 'open' | 'in_progress' | 'resolved',
+    adminReply: string,
+    extra?: { priority?: string; assignedAdmin?: string; internalNotes?: string }
+  ) {
+    return apiRequest('adminReplyTicket', { ticketId, status, adminReply, ...(extra || {}) });
+  },
+
   async adminSaveSettings(settings: Partial<SiteSettings>) {
+    return apiRequest('adminSaveSettings', { settings });
+  },
+
+  async adminUpdateSettings(settings: Partial<SiteSettings>) {
     return apiRequest('adminSaveSettings', { settings });
   },
 };

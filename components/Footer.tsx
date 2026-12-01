@@ -2,30 +2,39 @@ import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { Send, Mail, Shield, CheckCircle2, BookOpen, MessageSquare } from 'lucide-react';
 import { apiClient } from '../utils/apiClient';
-import { SiteSettings } from '../types';
+import { adminApi } from '../utils/adminApi';
+import { CmsContentData, SiteSettings } from '../types';
 import { NotesBazaarLogo } from './NotesBazaarLogo';
 
 const Footer: React.FC = () => {
   const [settings, setSettings] = useState<SiteSettings | null>(null);
+  const [cms, setCms] = useState<CmsContentData | null>(null);
   const [newsletterEmail, setNewsletterEmail] = useState('');
-  const [subscribed, setSubscribed] = useState(false);
+  const [consentChecked, setConsentChecked] = useState(false);
+  const [subscribedMsg, setSubscribedMsg] = useState('');
 
   useEffect(() => {
-    apiClient
-      .getPublicSettings()
-      .then((s) => setSettings(s))
-      .catch(() => {});
+    Promise.all([
+      apiClient.getPublicSettings().catch(() => null),
+      adminApi.getPublishedCms().catch(() => null),
+    ]).then(([s, publishedCms]) => {
+      if (s) setSettings(s);
+      if (publishedCms) setCms(publishedCms);
+    });
   }, []);
 
-  const handleSubscribe = (e: React.FormEvent) => {
+  const handleSubscribe = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newsletterEmail.trim() || !newsletterEmail.includes('@')) return;
-    try {
-      localStorage.setItem('notesbazaar_newsletter_email', newsletterEmail.trim());
-    } catch {}
-    setSubscribed(true);
-    setNewsletterEmail('');
-    setTimeout(() => setSubscribed(false), 4000);
+    if (!newsletterEmail.trim() || !newsletterEmail.includes('@') || !consentChecked) return;
+    const res = await adminApi.subscribeNewsletter(newsletterEmail.trim(), '', consentChecked, 'footer').catch(() => null);
+    if (res?.success) {
+      setSubscribedMsg('Subscribed for exam updates.');
+      setNewsletterEmail('');
+      setConsentChecked(false);
+    } else {
+      setSubscribedMsg(res?.message || 'Unable to save subscription right now.');
+    }
+    setTimeout(() => setSubscribedMsg(''), 4500);
   };
 
   return (
@@ -89,44 +98,56 @@ const Footer: React.FC = () => {
             </ul>
           </div>
 
-          <div className="space-y-4">
+          <div className="space-y-3">
             <h4 className="font-bold text-slate-900 dark:text-white uppercase text-xs tracking-wider">Exam Alerts</h4>
             <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
               Receive syllabus updates and new revision PDF edition announcements.
             </p>
-            <form onSubmit={handleSubscribe} className="relative">
-              <input
-                type="email"
-                required
-                value={newsletterEmail}
-                onChange={(e) => setNewsletterEmail(e.target.value)}
-                placeholder="Enter student email"
-                className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-4 pr-12 py-3 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-primary/25 transition-all"
-              />
-              <button
-                type="submit"
-                aria-label="Subscribe to exam alerts"
-                className="absolute right-1.5 top-1.5 bg-slate-900 dark:bg-blue-600 text-white p-2 rounded-lg hover:bg-blue-700 transition-colors cursor-pointer"
-              >
-                <Send size={15} />
-              </button>
+            <form onSubmit={handleSubscribe} className="space-y-2">
+              <div className="relative">
+                <input
+                  type="email"
+                  required
+                  value={newsletterEmail}
+                  onChange={(e) => setNewsletterEmail(e.target.value)}
+                  placeholder="Enter student email"
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-4 pr-12 py-3 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-primary/25 transition-all"
+                />
+                <button
+                  type="submit"
+                  disabled={!consentChecked}
+                  aria-label="Subscribe to exam alerts"
+                  className="absolute right-1.5 top-1.5 bg-slate-900 dark:bg-blue-600 text-white p-2 rounded-lg hover:bg-blue-700 transition-colors cursor-pointer disabled:opacity-40"
+                >
+                  <Send size={15} />
+                </button>
+              </div>
+              <label className="flex items-start gap-2 text-[11px] text-slate-500 dark:text-slate-400 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={consentChecked}
+                  onChange={(e) => setConsentChecked(e.target.checked)}
+                  className="mt-0.5 rounded"
+                />
+                <span>I agree to receive occasional syllabus &amp; PDF update notices from NotesBazaar.</span>
+              </label>
             </form>
-            {subscribed && (
+            {subscribedMsg && (
               <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
-                <CheckCircle2 size={14} /> Subscribed for exam updates.
+                <CheckCircle2 size={14} /> {subscribedMsg}
               </p>
             )}
           </div>
         </div>
 
         <div className="border-t border-slate-100 dark:border-slate-800 pt-7 flex flex-col md:flex-row justify-between items-center gap-4 text-xs font-semibold text-slate-500 dark:text-slate-400">
-          <p>© {new Date().getFullYear()} NotesBazaar · Your Success Partner</p>
+          <p>© {new Date().getFullYear()} NotesBazaar · {settings?.brand_tagline || 'Your Success Partner'}</p>
           <div className="flex flex-wrap items-center justify-center gap-5">
             <span className="flex items-center gap-1.5">
               <Shield size={14} className="text-emerald-600 dark:text-emerald-400" /> Verified Razorpay Checkout (UPI · Cards · NetBanking)
             </span>
             <Link to="/contact" className="flex items-center gap-1.5 hover:text-primary transition-colors">
-              <Mail size={14} className="text-primary" /> {settings?.contact_email || 'support@notesbazaar.co'}
+              <Mail size={14} className="text-primary" /> {cms?.supportEmail || settings?.contact_email || 'support@notesbazaar.co'}
             </Link>
           </div>
         </div>

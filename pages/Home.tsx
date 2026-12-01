@@ -14,8 +14,9 @@ import {
   Search,
   Gift,
 } from 'lucide-react';
-import { Note, SiteSettings, ExamType } from '../types';
+import { CmsContentData, Note, SiteSettings, ExamType } from '../types';
 import { apiClient, getCachedUser } from '../utils/apiClient';
+import { adminApi } from '../utils/adminApi';
 import { BUILTIN_CATALOG_NOTES } from '../utils/appScriptService';
 import { getSafePreviewImages } from '../utils/sampleNotesPages';
 import ProductCard from '../components/ProductCard';
@@ -50,6 +51,7 @@ const Home: React.FC = () => {
   const navigate = useNavigate();
   const [notes, setNotes] = useState<Note[]>(BUILTIN_CATALOG_NOTES);
   const [settings, setSettings] = useState<SiteSettings | null>(null);
+  const [cms, setCms] = useState<CmsContentData | null>(null);
   const [loading, setLoading] = useState(true);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [heroSearch, setHeroSearch] = useState('');
@@ -64,11 +66,16 @@ const Home: React.FC = () => {
 
   useEffect(() => {
     let active = true;
-    Promise.all([apiClient.getProducts(), apiClient.getPublicSettings()])
-      .then(([catalog, pubSettings]) => {
+    Promise.all([
+      apiClient.getProducts(),
+      apiClient.getPublicSettings(),
+      adminApi.getPublishedCms(),
+    ])
+      .then(([catalog, pubSettings, publishedCms]) => {
         if (!active) return;
         if (catalog.length > 0) setNotes(catalog);
         setSettings(pubSettings);
+        if (publishedCms) setCms(publishedCms);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -88,6 +95,11 @@ const Home: React.FC = () => {
 
   return (
     <div className="w-full overflow-x-clip">
+      {cms?.announcementEnabled && cms.announcementText && (
+        <div className="bg-slate-900 text-amber-200 text-center text-xs sm:text-sm font-medium px-4 py-2 border-b border-white/10">
+          {cms.announcementText}
+        </div>
+      )}
       {/* Editorial Hero Section */}
       <section className="relative bg-gradient-to-br from-[#1E1348] via-[#2E1065] to-[#4C1D95] text-white overflow-hidden">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 lg:py-20">
@@ -99,11 +111,12 @@ const Home: React.FC = () => {
               </p>
 
               <h1 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold font-heading tracking-tight leading-[1.12] text-white">
-                {settings?.hero_title || 'Exam-Ready Digital Notes Built for Faster Revision'}
+                {cms?.heroTitle || settings?.hero_title || 'Exam-Ready Digital Notes Built for Faster Revision'}
               </h1>
 
               <p className="text-base sm:text-lg text-slate-300 leading-relaxed max-w-2xl">
-                {settings?.hero_subtitle ||
+                {cms?.heroSubtitle ||
+                  settings?.hero_subtitle ||
                   'Concise, syllabus-aligned PDF study packs for SSC, Railways, Banking, and State PSC exams—verified via Razorpay with instant access inside your personal library.'}
               </p>
 

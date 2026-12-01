@@ -10,6 +10,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   orderBy,
   query,
@@ -20,11 +21,12 @@ import {
   writeBatch,
   Timestamp,
 } from 'firebase/firestore';
-import { signInWithPopup, signOut, User as FirebaseUser } from 'firebase/auth';
+import { reauthenticateWithPopup, signInWithPopup, signOut, User as FirebaseUser } from 'firebase/auth';
 import { ref, uploadBytesResumable, getDownloadURL, deleteObject } from 'firebase/storage';
 import { auth, db, googleProvider, handleFirestoreError, isFounderAdminEmail, OperationType, storage } from './firebase';
 import { DEFAULT_CATEGORIES, LAUNCH_CATALOG_PRODUCTS, ProductCategoryRecord } from './launchCatalog';
-import { ExamType, Note, Order, Review, SupportTicket, User } from '../types';
+import { normalizeAdminRole } from './adminPermissions';
+import { AdminRole, ExamType, Note, Order, Review, SupportTicket, User } from '../types';
 
 function tsToIso(val: any): string {
   if (!val) return new Date().toISOString();
@@ -96,14 +98,44 @@ export function mapFirestoreProduct(data: any, id: string): Note {
   };
 }
 
-export async function checkIsFirebaseAdmin(fbUser: FirebaseUser | null): Promise<boolean> {
-  if (!fbUser || !fbUser.emailVerified) return false;
-  if (isFounderAdminEmail(fbUser.email)) return true;
+export async function getFirebaseAdminRole(fbUser: FirebaseUser | null): Promise<AdminRole | null> {
+  if (!fbUser || !fbUser.emailVerified) return null;
+  if (isFounderAdminEmail(fbUser.email)) return 'owner';
   try {
     const snap = await getDoc(doc(db, 'admins', fbUser.uid));
-    return snap.exists();
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    if (data?.status === 'disabled') return null;
+    return normalizeAdminRole(data?.role);
   } catch {
-    return false;
+    return null;
+  }
+}
+
+export async function checkIsFirebaseAdmin(fbUser: FirebaseUser | null): Promise<boolean> {
+  const role = await getFirebaseAdminRole(fbUser);
+  return role !== null;
+}
+
+export async function reauthenticateAdminWithGoogle(): Promise<boolean> {
+  if (!auth.currentUser) {
+    throw new Error('No active Firebase session found. Sign in again to confirm this critical change.');
+  }
+  await reauthenticateWithPopup(auth.currentUser, googleProvider);
+  return true;
+}
+
+export async function testFirestoreConnectionLive(): Promise<{ connected: boolean; latencyMs: number; error?: string }> {
+  const started = Date.now();
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+    return { connected: true, latencyMs: Date.now() - started };
+  } catch (err: any) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('Missing or insufficient permissions')) {
+      return { connected: true, latencyMs: Date.now() - started };
+    }
+    return { connected: false, latencyMs: Date.now() - started, error: msg };
   }
 }
 
@@ -111,7 +143,8 @@ export async function syncFirebaseUserProfile(fbUser: FirebaseUser): Promise<Use
   const uid = sanitizeId(fbUser.uid, 'usr');
   const displayName = (fbUser.displayName || fbUser.email?.split('@')[0] || 'Student').slice(0, 120);
   const email = (fbUser.email || '').trim().toLowerCase().slice(0, 200);
-  const isAdmin = await checkIsFirebaseAdmin(fbUser);
+  const adminRole = await getFirebaseAdminRole(fbUser);
+  const isAdmin = adminRole !== null;
 
   if (fbUser.emailVerified) {
     try {
@@ -159,6 +192,7 @@ export async function syncFirebaseUserProfile(fbUser: FirebaseUser): Promise<Use
     email,
     displayName,
     role: isAdmin ? 'admin' : 'user',
+    ...(adminRole ? { adminRole } : {}),
     purchasedNotes,
     membershipType: 'none',
     emailVerified: fbUser.emailVerified,

@@ -138,6 +138,85 @@ const RouteFallbackSpinner = () => (
   </div>
 );
 
+const AppShell: React.FC<{
+  user: User | null;
+  authChecking: boolean;
+  renderDashboardRoute: (initialSection?: 'overview' | 'library' | 'orders' | 'downloads' | 'profile' | 'support') => React.ReactNode;
+}> = ({ user, authChecking, renderDashboardRoute }) => {
+  const { pathname } = useLocation();
+  const isAdminConsole = pathname === '/admin' || pathname.startsWith('/admin/');
+
+  if (isAdminConsole) {
+    return (
+      <div className="min-h-screen w-full bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+        <OfflineIndicator />
+        <Suspense fallback={<RouteFallbackSpinner />}>
+          <Routes>
+            <Route
+              path="/admin/*"
+              element={
+                authChecking && !user ? (
+                  <RouteFallbackSpinner />
+                ) : user?.role === 'admin' ? (
+                  <AdminDashboard user={user} />
+                ) : (
+                  <Navigate to="/admin-login" replace />
+                )
+              }
+            />
+          </Routes>
+        </Suspense>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <ScrollProgressAndTopBtn />
+      <div className="flex flex-col min-h-screen w-full overflow-x-clip bg-[#FAFBFD] dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+        <OfflineIndicator />
+        <CampaignCountdownBanner />
+        <Navbar user={user} />
+        <main className="flex-grow pb-24 md:pb-0">
+          <Suspense fallback={<RouteFallbackSpinner />}>
+            <Routes>
+              <Route path="/" element={<Home />} />
+              <Route path="/shop" element={<Shop />} />
+              <Route path="/membership" element={<Membership />} />
+              <Route path="/product/:id" element={<ProductDetail user={user} />} />
+              <Route path="/checkout" element={<Checkout user={user} />} />
+              <Route path="/thank-you" element={<ThankYou />} />
+              <Route path="/about" element={<About />} />
+              <Route path="/contact" element={<Contact />} />
+              <Route path="/privacy" element={<Privacy />} />
+              <Route path="/terms" element={<Terms />} />
+
+              <Route path="/login" element={user ? <Navigate to="/dashboard" replace /> : <Login />} />
+              <Route path="/register" element={user ? <Navigate to="/dashboard" replace /> : <Register />} />
+              <Route path="/admin-login" element={<AdminLogin user={user} />} />
+
+              {/* Customer Dashboard & Dedicated Sub-Routes */}
+              <Route path="/dashboard" element={renderDashboardRoute('overview')} />
+              <Route path="/dashboard/library" element={renderDashboardRoute('library')} />
+              <Route path="/dashboard/orders" element={renderDashboardRoute('orders')} />
+              <Route path="/dashboard/downloads" element={renderDashboardRoute('downloads')} />
+              <Route path="/dashboard/profile" element={renderDashboardRoute('profile')} />
+              <Route path="/dashboard/support" element={renderDashboardRoute('support')} />
+
+              <Route path="*" element={<NotFound />} />
+            </Routes>
+          </Suspense>
+        </main>
+        <CartDrawer />
+        <PurchaseToast />
+        <WhatsAppSupportButton />
+        <PWAInstallBanner />
+        <Footer />
+      </div>
+    </>
+  );
+};
+
 const App: React.FC = () => {
   const [user, setUser] = useState<User | null>(() => getCachedUser());
   const [authChecking, setAuthChecking] = useState(true);
@@ -200,60 +279,7 @@ const App: React.FC = () => {
     <ErrorBoundary>
       <HashRouter>
         <ScrollToTopAndSeo />
-        <ScrollProgressAndTopBtn />
-        <div className="flex flex-col min-h-screen w-full overflow-x-clip bg-[#FAFBFD] dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-          <OfflineIndicator />
-          <CampaignCountdownBanner />
-          <Navbar user={user} />
-          <main className="flex-grow pb-24 md:pb-0">
-            <Suspense fallback={<RouteFallbackSpinner />}>
-              <Routes>
-                <Route path="/" element={<Home />} />
-                <Route path="/shop" element={<Shop />} />
-                <Route path="/membership" element={<Membership />} />
-                <Route path="/product/:id" element={<ProductDetail user={user} />} />
-                <Route path="/checkout" element={<Checkout user={user} />} />
-                <Route path="/thank-you" element={<ThankYou />} />
-                <Route path="/about" element={<About />} />
-                <Route path="/contact" element={<Contact />} />
-                <Route path="/privacy" element={<Privacy />} />
-                <Route path="/terms" element={<Terms />} />
-
-                <Route path="/login" element={user ? <Navigate to="/dashboard" replace /> : <Login />} />
-                <Route path="/register" element={user ? <Navigate to="/dashboard" replace /> : <Register />} />
-                <Route path="/admin-login" element={<AdminLogin user={user} />} />
-
-                {/* Customer Dashboard & Dedicated Sub-Routes */}
-                <Route path="/dashboard" element={renderDashboardRoute('overview')} />
-                <Route path="/dashboard/library" element={renderDashboardRoute('library')} />
-                <Route path="/dashboard/orders" element={renderDashboardRoute('orders')} />
-                <Route path="/dashboard/downloads" element={renderDashboardRoute('downloads')} />
-                <Route path="/dashboard/profile" element={renderDashboardRoute('profile')} />
-                <Route path="/dashboard/support" element={renderDashboardRoute('support')} />
-
-                {/* Protected Admin Portal */}
-                <Route
-                  path="/admin/*"
-                  element={
-                    authChecking && !user ? (
-                      <RouteFallbackSpinner />
-                    ) : user?.role === 'admin' ? (
-                      <AdminDashboard user={user} />
-                    ) : (
-                      <Navigate to="/admin-login" replace />
-                    )
-                  }
-                />
-                <Route path="*" element={<NotFound />} />
-              </Routes>
-            </Suspense>
-          </main>
-          <CartDrawer />
-          <PurchaseToast />
-          <WhatsAppSupportButton />
-          <PWAInstallBanner />
-          <Footer />
-        </div>
+        <AppShell user={user} authChecking={authChecking} renderDashboardRoute={renderDashboardRoute} />
       </HashRouter>
     </ErrorBoundary>
   );

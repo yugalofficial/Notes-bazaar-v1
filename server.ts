@@ -34,6 +34,8 @@ const DB_FILE = path.join(DATA_DIR, 'database.json');
 const PRIVATE_PDF_DIR = path.join(DATA_DIR, 'private_pdfs');
 const PUBLIC_SAMPLES_DIR = path.join(DATA_DIR, 'public_samples');
 const PUBLIC_COVERS_DIR = path.join(DATA_DIR, 'public_covers');
+const PAYMENT_CREDS_FILE = path.join(DATA_DIR, 'payment-credentials.enc.json');
+const DUMMY_RAZORPAY_KEY_ID = 'rzp_test_REPLACE_WITH_YOUR_KEY_ID';
 
 const FOUNDER_ADMINS = ['yugalofficial63@gmail.com', 'yugalna28@gmail.com'];
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -519,18 +521,109 @@ function rateLimit(maxRequests: number, windowMs: number) {
   };
 }
 
+interface EncryptedPaymentCreds {
+  keyId: string;
+  keySecret: string;
+  webhookSecret: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+function isPlaceholderKey(val: string): boolean {
+  const s = String(val || '').trim();
+  if (!s) return true;
+  return /replace_with|dummy|placeholder|your_key|your_razorpay|your_webhook|changeme|example|^rzp_(test|live)_x+$/i.test(s);
+}
+
+function deriveVaultKey(): Buffer {
+  return crypto.createHash('sha256').update(`nb-payment-vault::${TOKEN_SECRET}`).digest();
+}
+
+function loadEncryptedPaymentCreds(): EncryptedPaymentCreds | null {
+  try {
+    if (!fs.existsSync(PAYMENT_CREDS_FILE)) return null;
+    const raw = JSON.parse(fs.readFileSync(PAYMENT_CREDS_FILE, 'utf-8'));
+    if (!raw?.iv || !raw?.tag || !raw?.data) return null;
+    const decipher = crypto.createDecipheriv(
+      'aes-256-gcm',
+      deriveVaultKey(),
+      Buffer.from(raw.iv, 'hex')
+    );
+    decipher.setAuthTag(Buffer.from(raw.tag, 'hex'));
+    const decrypted = Buffer.concat([
+      decipher.update(Buffer.from(raw.data, 'hex')),
+      decipher.final(),
+    ]).toString('utf8');
+    const parsed = JSON.parse(decrypted);
+    return {
+      keyId: String(parsed.keyId || '').trim(),
+      keySecret: String(parsed.keySecret || '').trim(),
+      webhookSecret: String(parsed.webhookSecret || '').trim(),
+      updatedAt: parsed.updatedAt || '',
+      updatedBy: parsed.updatedBy || '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveEncryptedPaymentCreds(creds: EncryptedPaymentCreds | null) {
+  ensureDirs();
+  if (!creds) {
+    if (fs.existsSync(PAYMENT_CREDS_FILE)) fs.unlinkSync(PAYMENT_CREDS_FILE);
+    return;
+  }
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', deriveVaultKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(creds), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  fs.writeFileSync(
+    PAYMENT_CREDS_FILE,
+    JSON.stringify({ iv: iv.toString('hex'), tag: tag.toString('hex'), data: encrypted.toString('hex') }, null, 2),
+    { encoding: 'utf8', mode: 0o600 }
+  );
+}
+
 function getRazorpayConfig() {
-  const keyId = (process.env.RAZORPAY_KEY_ID || process.env.VITE_RAZORPAY_KEY_ID || '').trim();
-  const keySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
-  const webhookSecret = (process.env.RAZORPAY_WEBHOOK_SECRET || '').trim();
-  const explicitMode = (process.env.RAZORPAY_MODE || '').trim().toLowerCase();
-  const liveReady = Boolean(keyId && keySecret && explicitMode !== 'demo');
+  const vault = loadEncryptedPaymentCreds();
+  const envKeyId = (process.env.RAZORPAY_KEY_ID || process.env.VITE_RAZORPAY_KEY_ID || '').trim();
+  const envKeySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
+  const envWebhookSecret = (process.env.RAZORPAY_WEBHOOK_SECRET || '').trim();
+
+  const hasVaultReal = Boolean(vault && !isPlaceholderKey(vault.keyId) && !isPlaceholderKey(vault.keySecret));
+  const hasEnvReal = Boolean(!isPlaceholderKey(envKeyId) && !isPlaceholderKey(envKeySecret));
+
+  const keyId = hasVaultReal
+    ? vault!.keyId
+    : hasEnvReal
+      ? envKeyId
+      : (vault?.keyId || envKeyId || DUMMY_RAZORPAY_KEY_ID);
+  const keySecret = hasVaultReal ? vault!.keySecret : hasEnvReal ? envKeySecret : '';
+  const webhookSecretRaw =
+    vault && !isPlaceholderKey(vault.webhookSecret)
+      ? vault.webhookSecret
+      : !isPlaceholderKey(envWebhookSecret)
+        ? envWebhookSecret
+        : '';
+
+  const validPrefix = keyId.startsWith('rzp_live_') || keyId.startsWith('rzp_test_');
+  const liveReady = Boolean(validPrefix && !isPlaceholderKey(keyId) && !isPlaceholderKey(keySecret));
+  const source: 'admin_vault' | 'env' | 'placeholder' = hasVaultReal
+    ? 'admin_vault'
+    : hasEnvReal
+      ? 'env'
+      : 'placeholder';
+
   return {
     keyId,
     keySecret,
-    webhookSecret,
-    mode: liveReady ? (keyId.startsWith('rzp_live_') ? 'live' : 'test') : 'demo',
+    webhookSecret: webhookSecretRaw,
+    mode: liveReady ? (keyId.startsWith('rzp_live_') ? 'live' : 'test') : 'unconfigured',
     liveReady,
+    isPlaceholder: !liveReady,
+    source,
+    updatedAt: vault?.updatedAt || '',
+    updatedBy: vault?.updatedBy || '',
   };
 }
 
@@ -752,7 +845,8 @@ async function verifyFirebaseIdToken(rawToken: string): Promise<VerifiedFirebase
 
     const email = String(payload.email || '').trim().toLowerCase();
     const emailVerified = Boolean(payload.email_verified);
-    const isAdmin = emailVerified && FOUNDER_ADMINS.includes(email);
+    const resolvedAdminRole = emailVerified ? resolveUserAdminRole(email, String(payload.sub)) : null;
+    const isAdmin = Boolean(resolvedAdminRole);
 
     return {
       uid: String(payload.sub),
@@ -991,6 +1085,8 @@ function buildHealthStatus() {
     totalTabs: 16,
     missingTabs: [],
     razorpayConfigured: rzp.liveReady,
+    razorpayIsPlaceholder: rzp.isPlaceholder,
+    razorpaySource: rzp.source,
     razorpayMode: rzp.mode,
     razorpayWebhookConfigured: Boolean(rzp.webhookSecret),
     flagshipProductReady: Boolean(flagship),
@@ -1295,7 +1391,8 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
         updatedAt: now,
       };
       db.users.push(user);
-      logAudit(email, 'USER_REGISTER', 'Account created');
+      pushNotification('new_customer', 'info', 'New Student Registered', `${displayName} (${email}) joined NotesBazaar.`, uid, 'customers');
+      logAudit(email, 'USER_REGISTER', 'Account created', { actorRole: 'customer', targetType: 'customer', targetId: uid });
       saveDb(db);
       const sessionToken = createSignedToken({ uid, email, role });
       return { message: 'Account created successfully.', data: { token: sessionToken, user: serializeUser(user) } };
@@ -1418,8 +1515,10 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
     }
 
     case 'validateCoupon': {
+      const authUser = await resolveAuthUser(token, bearerToken);
+      const customerEmail = (authUser?.email || String(p.customerEmail || p.email || '')).trim().toLowerCase();
       const planId = p.planId === 'pro_bundle' ? 'pro_bundle' : 'standard';
-      const priced = computeAuthoritativePricing(String(p.productId || ''), String(p.couponCode || ''), planId, 0);
+      const priced = computeAuthoritativePricing(String(p.productId || ''), String(p.couponCode || ''), planId, 0, customerEmail);
       return {
         message: 'Coupon applied.',
         data: {
@@ -1446,7 +1545,8 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
         String(p.productId || ''),
         p.couponCode ? String(p.couponCode) : undefined,
         planId,
-        Number(p.tipAmount || 0)
+        Number(p.tipAmount || 0),
+        customerEmail
       );
       const canonicalProdId = priced.product.id;
       const fullTitle = planId === 'pro_bundle' ? `${priced.product.title} (Notes + Practice Pack)` : priced.product.title;
@@ -1648,7 +1748,8 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
         if (!timingSafeHexCompare(expectedSig, rzpSignature)) {
           order.status = 'failed';
           order.updated_at = new Date().toISOString();
-          logAudit(orderEmail, 'PAYMENT_SIGNATURE_FAILED', { orderId: order.id, rzpPaymentId });
+          pushNotification('payment_failed', 'error', `Payment Signature Rejected (${order.id})`, `HMAC signature verification failed for ${orderEmail}.`, order.id, 'payments');
+          logAudit(orderEmail, 'PAYMENT_SIGNATURE_FAILED', { orderId: order.id, rzpPaymentId }, { actorRole: 'system', targetType: 'order', targetId: order.id });
           saveDb(db);
           throw new Error('Payment signature verification failed.');
         }
@@ -1697,7 +1798,15 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
 
       grantEntitlement(order.uid || 'GUEST', orderEmail, order.product_id, order.id, prod?.downloadLimit || 5);
       const guestDownloadToken = makeGuestDownloadToken();
-      logAudit(orderEmail, 'PAYMENT_VERIFIED', { orderId: order.id, paymentId: rzpPaymentId, amount: order.amount });
+      pushNotification(
+        'order_paid',
+        'success',
+        `Order Paid: ₹${order.amount} (${order.id})`,
+        `${orderEmail} unlocked ${order.product_title} via ${paymentMethod}.`,
+        order.id,
+        'orders'
+      );
+      logAudit(orderEmail, 'PAYMENT_VERIFIED', { orderId: order.id, paymentId: rzpPaymentId, amount: order.amount }, { actorRole: 'system', targetType: 'order', targetId: order.id });
       saveDb(db);
 
       return {
@@ -2015,6 +2124,7 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
             draftProducts,
             freeDownloads,
             totalDownloads: db.downloads.length,
+            activeEntitlements: db.entitlements.filter((e) => e.status === 'active').length,
             openTickets: db.tickets.filter((t) => t.status !== 'resolved').length,
             averageOrderValue,
             checkoutConversionRate,
@@ -2075,6 +2185,7 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
         originalPrice: Math.max(0, Math.round(Number(p.originalPrice ?? existing?.originalPrice ?? 0))) || undefined,
         currency: 'INR',
         description: String(p.description ?? existing?.description ?? ''),
+        richDescription: String(p.richDescription ?? existing?.richDescription ?? ''),
         pagesCount: String(p.pagesCount ?? existing?.pagesCount ?? ''),
         updatedLabel: String(p.updatedLabel ?? existing?.updatedLabel ?? ''),
         examSuitability: Array.isArray(p.examSuitability) ? p.examSuitability : existing?.examSuitability || [],
@@ -2250,7 +2361,10 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
 
     case 'adminUpdateCustomer': {
       const admin = await requireAdminPermission(token, bearerToken, 'customers:manage');
-      const user = db.users.find((u) => u.uid === (p.userId || p.uid));
+      const targetKey = String(p.userId || p.uid || p.email || '').trim().toLowerCase();
+      const user = db.users.find(
+        (u) => u.uid.toLowerCase() === targetKey || String(u.email || '').toLowerCase() === targetKey
+      );
       if (!user) throw new Error('Customer not found.');
       const prevStatus = user.status || 'active';
       if (p.status === 'active' || p.status === 'suspended') user.status = p.status;
@@ -3607,6 +3721,8 @@ async function startServer() {
         data: {
           checkedAt: new Date().toISOString(),
           apiStatus: dbReady ? 'online' : 'degraded',
+          nodeVersion: process.version,
+          uptimeSec: Math.round(process.uptime()),
           databaseFileReady: dbReady,
           databaseSizeBytes: dbSize,
           firebaseProjectId: FIREBASE_PROJECT_ID || 'unconfigured',
@@ -3636,6 +3752,7 @@ async function startServer() {
           },
           counts: {
             products: db.products.length,
+            missingFileProducts: db.products.filter((pr) => !pr.isArchived && pr.fileStatus !== 'ready').length,
             orders: db.orders.length,
             customers: db.users.length,
             entitlements: db.entitlements.length,
@@ -3686,6 +3803,163 @@ async function startServer() {
       return res.send(JSON.stringify(sanitizedBackup, null, 2));
     } catch (err: any) {
       const msg = err?.message || 'Backup export failed.';
+      const code = msg.includes('Authentication') ? 401 : 403;
+      return res.status(code).json({ success: false, message: msg });
+    }
+  });
+
+  // Payment Gateway Configuration (Safe Metadata Read + Owner-Only Write-Only Encrypted Vault + Live Razorpay Test)
+  app.get('/api/admin/payments/config', async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      await requireAdminPermission(sessionToken, bearerToken, 'payments:view');
+      const cfg = getRazorpayConfig();
+      const origin = `${req.protocol}://${req.get('host')}`;
+      return res.json({
+        success: true,
+        data: {
+          liveReady: cfg.liveReady,
+          isPlaceholder: cfg.isPlaceholder,
+          mode: cfg.mode,
+          source: cfg.source,
+          keyId: cfg.keyId,
+          hasKeySecret: Boolean(cfg.keySecret),
+          hasWebhookSecret: Boolean(cfg.webhookSecret),
+          updatedAt: cfg.updatedAt,
+          updatedBy: cfg.updatedBy,
+          webhookEndpointUrl: `${origin}/api/webhooks/razorpay`,
+          placeholderKeyId: DUMMY_RAZORPAY_KEY_ID,
+        },
+      });
+    } catch (err: any) {
+      const msg = err?.message || 'Unauthorized.';
+      const code = msg.includes('Authentication') ? 401 : 403;
+      return res.status(code).json({ success: false, message: msg });
+    }
+  });
+
+  app.post('/api/admin/payments/config', async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      const owner = await requireAdminPermission(sessionToken, bearerToken, 'settings:critical');
+      const body = req.body || {};
+
+      if (body.resetToPlaceholder === true) {
+        saveEncryptedPaymentCreds(null);
+        logAudit(owner.email, 'PAYMENT_KEYS_RESET_TO_PLACEHOLDER', 'Owner cleared encrypted Razorpay vault back to dummy placeholder state.', {
+          actorRole: owner.adminRole,
+          targetType: 'payment_config',
+        });
+        saveDb(db);
+        const cfg = getRazorpayConfig();
+        return res.json({
+          success: true,
+          message: 'Razorpay credentials cleared. Dummy placeholder keys are active (paid checkout paused until real keys are entered).',
+          data: {
+            liveReady: cfg.liveReady,
+            isPlaceholder: cfg.isPlaceholder,
+            mode: cfg.mode,
+            source: cfg.source,
+            keyId: cfg.keyId,
+            hasKeySecret: Boolean(cfg.keySecret),
+            hasWebhookSecret: Boolean(cfg.webhookSecret),
+          },
+        });
+      }
+
+      const existing = loadEncryptedPaymentCreds();
+      const nextKeyId = String(body.keyId ?? existing?.keyId ?? '').trim();
+      const incomingSecret = String(body.keySecret ?? '').trim();
+      const incomingWebhook = String(body.webhookSecret ?? '').trim();
+      const nextKeySecret = incomingSecret || existing?.keySecret || '';
+      const nextWebhookSecret = incomingWebhook || existing?.webhookSecret || '';
+
+      if (!nextKeyId) {
+        return res.status(400).json({ success: false, message: 'Razorpay Key ID is required (starts with rzp_test_ or rzp_live_).' });
+      }
+      if (!nextKeyId.startsWith('rzp_test_') && !nextKeyId.startsWith('rzp_live_')) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid Razorpay Key ID format. Real Razorpay keys always start with rzp_test_ (Test Mode) or rzp_live_ (Live Mode).',
+        });
+      }
+      if (!isPlaceholderKey(nextKeyId) && !nextKeySecret) {
+        return res.status(400).json({
+          success: false,
+          message: 'Razorpay Key Secret is required when saving a real Key ID.',
+        });
+      }
+
+      const now = new Date().toISOString();
+      saveEncryptedPaymentCreds({
+        keyId: nextKeyId,
+        keySecret: nextKeySecret,
+        webhookSecret: nextWebhookSecret,
+        updatedAt: now,
+        updatedBy: owner.email,
+      });
+
+      const cfg = getRazorpayConfig();
+      logAudit(owner.email, 'PAYMENT_KEYS_UPDATED', `Razorpay credentials updated (${cfg.liveReady ? cfg.mode : 'placeholder'}, keyId=${nextKeyId.slice(0, 14)}...)`, {
+        actorRole: owner.adminRole,
+        targetType: 'payment_config',
+        newValue: cfg.liveReady ? `active:${cfg.mode}` : 'placeholder',
+      });
+      saveDb(db);
+
+      return res.json({
+        success: true,
+        message: cfg.liveReady
+          ? `Razorpay ${cfg.mode.toUpperCase()} keys saved securely on the server. Real payments, signature verification, webhooks, and refunds are now active.`
+          : 'Dummy placeholder saved. Replace with real Razorpay Test or Live keys whenever you are ready to accept real payments.',
+        data: {
+          liveReady: cfg.liveReady,
+          isPlaceholder: cfg.isPlaceholder,
+          mode: cfg.mode,
+          source: cfg.source,
+          keyId: cfg.keyId,
+          hasKeySecret: Boolean(cfg.keySecret),
+          hasWebhookSecret: Boolean(cfg.webhookSecret),
+          updatedAt: cfg.updatedAt,
+          updatedBy: cfg.updatedBy,
+        },
+      });
+    } catch (err: any) {
+      const msg = err?.message || 'Unable to update Razorpay credentials.';
+      const code = msg.includes('Authentication') ? 401 : 403;
+      return res.status(code).json({ success: false, message: msg });
+    }
+  });
+
+  app.post('/api/admin/payments/test-connection', async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      await requireAdminPermission(sessionToken, bearerToken, 'payments:reconcile');
+      const cfg = getRazorpayConfig();
+      if (!cfg.liveReady || !cfg.keyId || !cfg.keySecret) {
+        return res.status(400).json({
+          success: false,
+          message: 'Placeholder or incomplete keys detected. Enter your real Razorpay Key ID and Key Secret first to verify live API connectivity.',
+        });
+      }
+      const started = Date.now();
+      const authHeader = Buffer.from(`${cfg.keyId}:${cfg.keySecret}`).toString('base64');
+      const resp = await fetch('https://api.razorpay.com/v1/orders?count=1', {
+        headers: { Authorization: `Basic ${authHeader}` },
+      });
+      const latencyMs = Date.now() - started;
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        const desc = body?.error?.description || `Razorpay rejected the credentials (HTTP ${resp.status}).`;
+        return res.status(400).json({ success: false, message: desc, data: { connected: false, mode: cfg.mode, latencyMs } });
+      }
+      return res.json({
+        success: true,
+        message: `Verified real Razorpay ${cfg.mode.toUpperCase()} API connection in ${latencyMs}ms.`,
+        data: { connected: true, mode: cfg.mode, latencyMs, ordersChecked: Array.isArray(body.items) ? body.items.length : 0 },
+      });
+    } catch (err: any) {
+      const msg = err?.message || 'Razorpay connection test failed.';
       const code = msg.includes('Authentication') ? 401 : 403;
       return res.status(code).json({ success: false, message: msg });
     }
