@@ -2,7 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { ShieldCheck, Mail, Lock, AlertCircle, Loader2, ArrowRight, Clock } from 'lucide-react';
 import { User } from '../types';
-import { apiClient } from '../utils/apiClient';
+import { apiClient, setCachedUser } from '../utils/apiClient';
+import { signInWithGoogleFirebase, signOutFirebase } from '../utils/firebaseStore';
 import { checkAdminLockout, recordFailedAdminAttempt, resetAdminLockout } from '../utils/security';
 import { NotesBazaarLogo } from '../components/NotesBazaarLogo';
 
@@ -15,6 +16,7 @@ const AdminLogin: React.FC<AdminLoginProps> = ({ user }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState('');
   const [lockoutSeconds, setLockoutSeconds] = useState(0);
 
@@ -33,6 +35,34 @@ const AdminLogin: React.FC<AdminLoginProps> = ({ user }) => {
     const id = setInterval(syncLockout, 1000);
     return () => clearInterval(id);
   }, []);
+
+  const handleGoogleAdminSignIn = async () => {
+    setError('');
+    setGoogleLoading(true);
+    try {
+      const { user: signedInUser } = await signInWithGoogleFirebase();
+      if (signedInUser.role !== 'admin') {
+        await signOutFirebase().catch(() => {});
+        setCachedUser(null);
+        setError(`Access denied: "${signedInUser.email}" is not registered as a NotesBazaar administrator.`);
+        return;
+      }
+      resetAdminLockout();
+      setCachedUser(signedInUser);
+      navigate('/admin', { replace: true });
+    } catch (err: any) {
+      const code = err?.code || '';
+      if (code === 'auth/popup-closed-by-user') {
+        setError('Google sign-in was cancelled before completing.');
+      } else if (code === 'auth/unauthorized-domain') {
+        setError('Add this domain in Firebase Console -> Authentication -> Settings -> Authorized domains to enable Google Admin sign-in.');
+      } else {
+        setError(err?.message || 'Google administrator sign-in failed.');
+      }
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -74,14 +104,14 @@ const AdminLogin: React.FC<AdminLoginProps> = ({ user }) => {
           <div className="flex justify-center">
             <NotesBazaarLogo variant="seal" size={54} />
           </div>
-          <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-blue-700 dark:text-blue-400">
-            <ShieldCheck size={14} /> Protected Administrator Portal
+          <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-violet-700 dark:text-violet-400">
+            <ShieldCheck size={14} /> Private Administrator Console
           </div>
           <h1 className="text-2xl font-extrabold font-heading text-slate-900 dark:text-white">
-            Admin Console Sign In
+            Admin Sign In
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-            Role-verified login with server-side session token and immutable audit logging.
+            Authorized founder &amp; administrator access verified via Firebase Auth and Firestore security rules.
           </p>
         </div>
 
@@ -98,6 +128,33 @@ const AdminLogin: React.FC<AdminLoginProps> = ({ user }) => {
           </div>
         )}
 
+        <button
+          type="button"
+          onClick={handleGoogleAdminSignIn}
+          disabled={googleLoading || loading}
+          className="w-full py-3.5 px-4 rounded-xl bg-violet-700 hover:bg-violet-800 text-white font-bold text-sm flex items-center justify-center gap-3 transition-all shadow-md disabled:opacity-60 cursor-pointer"
+        >
+          {googleLoading ? (
+            <Loader2 size={18} className="animate-spin" />
+          ) : (
+            <svg className="w-5 h-5 bg-white rounded-full p-0.5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#4285F4" d="M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z" />
+              <path fill="#34A853" d="M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z" />
+              <path fill="#FBBC05" d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 000 10.76l3.98-3.09z" />
+              <path fill="#EA4335" d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z" />
+            </svg>
+          )}
+          <span>{googleLoading ? 'Verifying Admin Role...' : 'Sign in with Google (Firebase Admin)'}</span>
+        </button>
+
+        <div className="relative flex items-center justify-center">
+          <div className="border-t border-slate-200 dark:border-slate-800 w-full" />
+          <span className="bg-white dark:bg-slate-900 px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400 whitespace-nowrap">
+            Server Credentials Fallback
+          </span>
+          <div className="border-t border-slate-200 dark:border-slate-800 w-full" />
+        </div>
+
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1.5">
             <label className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
@@ -112,7 +169,7 @@ const AdminLogin: React.FC<AdminLoginProps> = ({ user }) => {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="admin@notesbazaar.co"
-                className="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                className="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-violet-500/30"
               />
             </div>
           </div>
@@ -130,25 +187,25 @@ const AdminLogin: React.FC<AdminLoginProps> = ({ user }) => {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Enter administrator password"
-                className="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                className="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-violet-500/30"
               />
             </div>
           </div>
 
           <button
             type="submit"
-            disabled={loading || lockoutSeconds > 0}
-            className="w-full py-3 rounded-xl bg-[#0B1F3A] hover:bg-blue-700 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
+            disabled={loading || googleLoading || lockoutSeconds > 0}
+            className="w-full py-3 rounded-xl bg-[#0B1F3A] hover:bg-slate-800 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
           >
             {loading ? <Loader2 size={17} className="animate-spin" /> : <ArrowRight size={17} />}
-            {loading ? 'Verifying Role...' : 'Sign In to Admin Console'}
+            {loading ? 'Verifying Role...' : 'Sign In with Password'}
           </button>
         </form>
 
         <div className="pt-4 border-t border-slate-100 dark:border-slate-800 text-center text-xs text-slate-500 dark:text-slate-400">
-          Looking for your student notes?{' '}
-          <Link to="/login" className="font-bold text-blue-700 dark:text-blue-400 hover:underline">
-            Student Sign In
+          Return to storefront{' '}
+          <Link to="/" className="font-bold text-violet-700 dark:text-violet-400 hover:underline">
+            NotesBazaar Home
           </Link>
         </div>
       </div>

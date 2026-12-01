@@ -492,14 +492,290 @@ const STATIC_GK_PAGES = [
   )
 ];
 
+const CS_CORE_PAGES = [
+  createRuledPaperBase(
+    1,
+    'COMPUTER SCIENCE • GATE & PLACEMENTS',
+    'DSA Complexity Matrix &amp; DBMS ACID / Normalization',
+    `
+      <text x="118" y="154" font-family="Georgia, serif" font-size="20" font-weight="700" fill="#4338CA" font-style="italic">
+        1. Algorithm Time &amp; Space Complexity Quick Reference
+      </text>
+      <rect x="118" y="176" width="634" height="220" rx="12" fill="#EEF2FF" stroke="#C7D2FE" stroke-width="1.5"/>
+      <text x="140" y="214" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#312E81">
+        • Binary Search: O(log n) Time  |  O(1) Space (Iterative)
+      </text>
+      <text x="140" y="250" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#1D4ED8">
+        • Merge Sort: O(n log n) Worst  |  O(n) Space (Stable)
+      </text>
+      <text x="140" y="286" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#0F766E">
+        • Quick Sort: O(n log n) Avg    |  O(n²) Worst (In-place)
+      </text>
+      <text x="140" y="322" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#B45309">
+        • Dijkstra (Min-Heap): O((V + E) log V) — Non-negative weights
+      </text>
+      <text x="140" y="358" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#334155">
+        • BFS / DFS Graph Traversal: O(V + E) Time | O(V) Space
+      </text>
+
+      <text x="118" y="440" font-family="Georgia, serif" font-size="20" font-weight="700" fill="#0F766E" font-style="italic">
+        2. DBMS Normalization Ladder (1NF → BCNF) &amp; ACID
+      </text>
+      <rect x="118" y="464" width="634" height="230" rx="12" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1.5"/>
+      <text x="140" y="502" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="800" fill="#065F46">
+        • 1NF: Atomic attribute values (no repeating groups / multi-valued cols)
+      </text>
+      <text x="140" y="538" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="800" fill="#047857">
+        • 2NF: In 1NF + No Partial Dependency on composite primary key
+      </text>
+      <text x="140" y="574" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="800" fill="#1D4ED8">
+        • 3NF: In 2NF + No Transitive Dependency (Non-key → Non-key)
+      </text>
+      <text x="140" y="610" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="800" fill="#B45309">
+        • BCNF: For every non-trivial FD X → Y, X must be a Super Key
+      </text>
+      <text x="140" y="654" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#1E293B">
+        ACID: Atomicity • Consistency • Isolation • Durability
+      </text>
+    `,
+    '#4338CA'
+  ),
+  createRuledPaperBase(
+    2,
+    'COMPUTER SCIENCE • OS &amp; NETWORKS',
+    'OS Deadlock Coffman Conditions &amp; TCP/IP Stack',
+    `
+      <text x="118" y="156" font-family="Georgia, serif" font-size="20" font-weight="700" fill="#1D4ED8" font-style="italic">
+        Four Necessary Conditions for Deadlock (Coffman)
+      </text>
+      <rect x="118" y="180" width="634" height="190" rx="12" fill="#EFF6FF" stroke="#BFDBFE"/>
+      <text x="142" y="218" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="800" fill="#1E3A8A">
+        1. Mutual Exclusion  •  2. Hold and Wait  •  3. No Preemption  •  4. Circular Wait
+      </text>
+      <text x="142" y="260" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#059669">
+        Banker's Algorithm: Deadlock Avoidance (Safe Sequence Check)
+      </text>
+      <text x="142" y="302" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#B45309">
+        TCP 3-Way Handshake: SYN → SYN-ACK → ACK (Reliable, Ordered)
+      </text>
+    `,
+    '#4338CA'
+  )
+];
+
+const POLITY_PAGES = [
+  createRuledPaperBase(
+    1,
+    'INDIAN POLITY • CONSTITUTION',
+    'Fundamental Rights (Art. 12–35) &amp; Writs Matrix',
+    `
+      <text x="118" y="154" font-family="Georgia, serif" font-size="20" font-weight="700" fill="#9A3412" font-style="italic">
+        1. Six Fundamental Rights (Part III — Magna Carta of India)
+      </text>
+      <rect x="118" y="176" width="634" height="235" rx="12" fill="#FFF7ED" stroke="#FDBA74" stroke-width="1.5"/>
+      <text x="140" y="214" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="800" fill="#9A3412">
+        • Art. 14–18: Right to Equality (Rule of Law, Abolition of Untouchability Art. 17)
+      </text>
+      <text x="140" y="248" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="800" fill="#1E3A8A">
+        • Art. 19–22: Right to Freedom (Speech, Life &amp; Liberty Art. 21, Education Art. 21A)
+      </text>
+      <text x="140" y="282" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="800" fill="#047857">
+        • Art. 23–24: Right Against Exploitation | Art. 25–28: Freedom of Religion
+      </text>
+      <text x="140" y="316" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="800" fill="#4338CA">
+        • Art. 29–30: Cultural &amp; Educational Rights of Minorities
+      </text>
+      <text x="140" y="350" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="800" fill="#B91C1C">
+        • Art. 32: Constitutional Remedies ("Heart &amp; Soul" — Dr. B.R. Ambedkar)
+      </text>
+
+      <text x="118" y="452" font-family="Georgia, serif" font-size="20" font-weight="700" fill="#1E3A8A" font-style="italic">
+        2. Five Constitutional Writs (SC Art. 32 | HC Art. 226)
+      </text>
+      <rect x="118" y="476" width="634" height="215" rx="12" fill="#EFF6FF" stroke="#BFDBFE"/>
+      <text x="140" y="514" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#1E3A8A">
+        • Habeas Corpus — "To have the body of" (Illegal detention)
+      </text>
+      <text x="140" y="550" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#0F766E">
+        • Mandamus — "We command" (Public official to perform duty)
+      </text>
+      <text x="140" y="586" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#B45309">
+        • Prohibition (Prevent) vs Certiorari (Quash lower court order)
+      </text>
+      <text x="140" y="622" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#334155">
+        • Quo Warranto — "By what authority" (Usurpation of public office)
+      </text>
+    `,
+    '#EA580C'
+  ),
+  createRuledPaperBase(
+    2,
+    'INDIAN POLITY • AMENDMENTS',
+    'Landmark Constitutional Amendments &amp; Basic Structure',
+    `
+      <text x="118" y="156" font-family="Georgia, serif" font-size="20" font-weight="700" fill="#1D4ED8" font-style="italic">
+        High-Frequency Constitutional Amendments Matrix
+      </text>
+      <rect x="118" y="182" width="634" height="210" rx="12" fill="#FFFFFF" stroke="#CBD5E1"/>
+      <text x="142" y="220" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="800" fill="#1E3A8A">
+        • 42nd (1976): Mini-Constitution — Socialist, Secular, Integrity + Fundamental Duties
+      </text>
+      <text x="142" y="258" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="800" fill="#059669">
+        • 73rd &amp; 74th (1992): Panchayati Raj (11th Sch.) &amp; Municipalities (12th Sch.)
+      </text>
+      <text x="142" y="296" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="800" fill="#B45309">
+        • 101st (2016): GST Council (Art. 279A) | 106th (2023): Nari Shakti Vandan
+      </text>
+    `,
+    '#EA580C'
+  )
+];
+
+const GEOGRAPHY_PAGES = [
+  createRuledPaperBase(
+    1,
+    'GEOGRAPHY &amp; ENVIRONMENT • STATE PSC',
+    'Indian River Systems, Passes &amp; Ecology Treaties',
+    `
+      <text x="118" y="154" font-family="Georgia, serif" font-size="20" font-weight="700" fill="#047857" font-style="italic">
+        1. Himalayan vs Peninsular Drainage Comparison
+      </text>
+      <rect x="118" y="176" width="634" height="220" rx="12" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.5"/>
+      <text x="140" y="214" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="800" fill="#065F46">
+        • Ganga System: Alaknanda + Bhagirathi meet at Devprayag → 2,525 km
+      </text>
+      <text x="140" y="250" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="800" fill="#1E3A8A">
+        • West-Flowing Rift Rivers: Narmada &amp; Tapi (Drain into Arabian Sea — Estuaries)
+      </text>
+      <text x="140" y="286" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="800" fill="#0F766E">
+        • Dakshin Ganga: Godavari (Trimbakeshwar, Maharashtra — Longest Peninsular)
+      </text>
+      <text x="140" y="322" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="800" fill="#B45309">
+        • Key Passes: Zoji La (J&amp;K–Ladakh), Rohtang (HP), Nathu La &amp; Jelep La (Sikkim)
+      </text>
+
+      <text x="118" y="438" font-family="Georgia, serif" font-size="20" font-weight="700" fill="#1D4ED8" font-style="italic">
+        2. International Environmental Conventions Quick Table
+      </text>
+      <rect x="118" y="462" width="634" height="195" rx="12" fill="#EFF6FF" stroke="#BFDBFE"/>
+      <text x="140" y="500" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#065F46">
+        • Ramsar Convention (1971, Iran) — Conservation of Wetlands
+      </text>
+      <text x="140" y="538" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#1E3A8A">
+        • Montreal Protocol (1987) — Phase-out of Ozone Depleting Substances
+      </text>
+      <text x="140" y="576" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#B45309">
+        • Paris Agreement (COP21, 2015) — Limit warming well below 2°C / 1.5°C
+      </text>
+    `,
+    '#059669'
+  ),
+  createRuledPaperBase(
+    2,
+    'GEOGRAPHY &amp; ENVIRONMENT • ATLAS',
+    'Indian Monsoon Mechanism &amp; Soil Classification',
+    `
+      <text x="118" y="156" font-family="Georgia, serif" font-size="20" font-weight="700" fill="#059669" font-style="italic">
+        Major Indian Soil Types &amp; Ideal Crops
+      </text>
+      <rect x="118" y="182" width="634" height="190" rx="12" fill="#FFFFFF" stroke="#CBD5E1"/>
+      <text x="142" y="220" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="800" fill="#065F46">
+        • Alluvial Soil (40%): Khadar (New) &amp; Bhangar (Old) — Wheat, Rice, Sugarcane
+      </text>
+      <text x="142" y="258" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="800" fill="#1E293B">
+        • Black Regur Soil (Deccan Trap): Self-ploughing clay — Cotton &amp; Soybean
+      </text>
+      <text x="142" y="296" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="800" fill="#B45309">
+        • Laterite Soil (High rainfall leaching): Tea, Coffee &amp; Cashew nuts
+      </text>
+    `,
+    '#059669'
+  )
+];
+
+const PYTHON_SQL_PAGES = [
+  createRuledPaperBase(
+    1,
+    'FREE LAUNCH PACK • PYTHON &amp; SQL',
+    'Python Comprehensions, SQL Joins &amp; Git Cheatsheet',
+    `
+      <text x="118" y="154" font-family="Georgia, serif" font-size="20" font-weight="700" fill="#0F766E" font-style="italic">
+        1. SQL Window Functions &amp; Join Patterns
+      </text>
+      <rect x="118" y="176" width="634" height="210" rx="12" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1.5"/>
+      <text x="140" y="214" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#115E59">
+        SELECT name, salary,
+      </text>
+      <text x="140" y="246" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#0F766E">
+          DENSE_RANK() OVER (PARTITION BY dept ORDER BY salary DESC) AS rnk
+      </text>
+      <text x="140" y="278" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#115E59">
+        FROM employees;
+      </text>
+      <text x="140" y="324" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="700" fill="#1D4ED8">
+        Execution Order: FROM → JOIN → WHERE → GROUP BY → HAVING → SELECT → ORDER BY
+      </text>
+
+      <text x="118" y="432" font-family="Georgia, serif" font-size="20" font-weight="700" fill="#1E3A8A" font-style="italic">
+        2. Everyday Git Workflow &amp; Python One-Liners
+      </text>
+      <rect x="118" y="456" width="634" height="190" rx="12" fill="#EFF6FF" stroke="#BFDBFE"/>
+      <text x="140" y="494" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#1E3A8A">
+        • Python: freq = Counter(arr)  |  [x*x for x in nums if x % 2 == 0]
+      </text>
+      <text x="140" y="532" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#047857">
+        • Git Undo Commit: git reset --soft HEAD~1  |  git stash pop
+      </text>
+      <text x="140" y="570" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#B45309">
+        • Git Clean Sync: git fetch origin &amp;&amp; git rebase origin/main
+      </text>
+    `,
+    '#0D9488'
+  ),
+  createRuledPaperBase(
+    2,
+    'FREE LAUNCH PACK • ZERO COST SAMPLE',
+    'Python Collections &amp; Complexity Quick Card',
+    `
+      <text x="118" y="156" font-family="Georgia, serif" font-size="20" font-weight="700" fill="#0D9488" font-style="italic">
+        Python Built-in Data Structures Time Complexity
+      </text>
+      <rect x="118" y="182" width="634" height="180" rx="12" fill="#FFFFFF" stroke="#CBD5E1"/>
+      <text x="142" y="220" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#1E293B">
+        • dict / set lookup (x in s): O(1) average | list lookup: O(n)
+      </text>
+      <text x="142" y="260" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#059669">
+        • collections.deque appendleft/popleft: O(1) vs list.pop(0): O(n)
+      </text>
+      <text x="142" y="300" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#1D4ED8">
+        • heapq.heappush / heappop: O(log n) — Priority Queue / Top-K
+      </text>
+    `,
+    '#0D9488'
+  )
+];
+
 export const getSamplePagesByExam = (examType?: ExamType | string, titleOrId?: string): string[] => {
   const hint = `${String(examType || '')} ${String(titleOrId || '')}`.toUpperCase();
-  if (hint.includes('STATIC') || hint.includes('GK') || hint.includes('PSC') || hint.includes('GENERAL')) {
+  if (hint.includes('PYTHON') || hint.includes('SQL') || hint.includes('GIT')) {
+    return PYTHON_SQL_PAGES;
+  }
+  if (hint.includes('DSA') || hint.includes('COMPUTER') || hint.includes('DBMS') || hint.includes('CS_')) {
+    return CS_CORE_PAGES;
+  }
+  if (hint.includes('POLITY') || hint.includes('CONSTITUTION')) {
+    return POLITY_PAGES;
+  }
+  if (hint.includes('GEOGRAPHY') || hint.includes('GEO_') || hint.includes('ENVIRONMENT')) {
+    return GEOGRAPHY_PAGES;
+  }
+  if (hint.includes('STATIC') || hint.includes('GK')) {
     return STATIC_GK_PAGES;
   }
   if (hint.includes('UPSC')) return UPSC_PAGES;
   if (hint.includes('BANK')) return BANKING_PAGES;
   if (hint.includes('RAIL')) return RAILWAYS_PAGES;
+  if (hint.includes('PSC')) return GEOGRAPHY_PAGES;
   return SSC_PAGES;
 };
 

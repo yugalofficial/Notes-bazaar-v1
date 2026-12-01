@@ -72,10 +72,10 @@ const Footer: React.FC = () => {
             <h4 className="font-bold mb-4 text-slate-900 dark:text-white uppercase text-xs tracking-wider">Platform</h4>
             <ul className="space-y-3 text-sm font-medium text-slate-500 dark:text-slate-400">
               <li><Link to="/about" className="hover:text-primary transition-colors">About NotesBazaar</Link></li>
-              <li><Link to="/contact" className="hover:text-primary transition-colors">Customer Support</Link></li>
+              <li><Link to="/shop?price=free" className="hover:text-primary transition-colors">Free Starter Packs</Link></li>
+              <li><Link to="/contact" className="hover:text-primary transition-colors">Customer Support &amp; FAQ</Link></li>
               <li><Link to="/privacy" className="hover:text-primary transition-colors">Privacy Policy</Link></li>
-              <li><Link to="/terms" className="hover:text-primary transition-colors">Terms &amp; Refund Policy</Link></li>
-              <li><Link to="/admin-login" className="hover:text-primary transition-colors">Admin Portal</Link></li>
+              <li><Link to="/terms" className="hover:text-primary transition-colors">Terms, Delivery &amp; Refund Policy</Link></li>
             </ul>
           </div>
 

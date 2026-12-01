@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -10,89 +10,87 @@ import {
   X,
   ChevronLeft,
   ChevronRight,
-  Tag,
+  ChevronDown,
   Lock,
   Loader2,
   AlertCircle,
   BookOpen,
   Star,
-  CreditCard,
-  RefreshCw,
+  Eye,
+  FileText,
+  ShoppingCart,
+  Zap,
+  Share2,
+  Check,
+  Mail,
 } from 'lucide-react';
 import { Note, User } from '../types';
-import { apiClient, triggerBrowserPdfDownload } from '../utils/apiClient';
+import { apiClient } from '../utils/apiClient';
 import { BUILTIN_CATALOG_NOTES, getBuiltinNoteById, resolveCanonicalProductId } from '../utils/appScriptService';
 import { getSafePreviewImages } from '../utils/sampleNotesPages';
+import { claimFreeProductFirestore } from '../utils/firebaseStore';
+import { auth } from '../utils/firebase';
 import { applySeoMetadata, setStructuredDataJsonLd } from '../utils/seo';
+import {
+  addToCart,
+  computePlanPrice,
+  getPlanOptionsForNote,
+  openCartDrawer,
+  PlanTierId,
+} from '../utils/cartStore';
 import ReviewSystem from '../components/ReviewSystem';
 import ProductCard from '../components/ProductCard';
-
-declare global {
-  interface Window {
-    Razorpay?: any;
-  }
-}
 
 interface ProductDetailProps {
   user: User | null;
 }
 
-const loadRazorpayScript = (): Promise<boolean> => {
-  return new Promise((resolve) => {
-    if (typeof window !== 'undefined' && window.Razorpay) {
-      resolve(true);
-      return;
-    }
-    const existing = document.getElementById('nb-razorpay-checkout-js');
-    if (existing) {
-      existing.addEventListener('load', () => resolve(true));
-      existing.addEventListener('error', () => resolve(false));
-      return;
-    }
-    const script = document.createElement('script');
-    script.id = 'nb-razorpay-checkout-js';
-    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
-    script.async = true;
-    script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
-    document.body.appendChild(script);
-  });
-};
+type LowerTab = 'samples' | 'reviews' | 'faq';
+
+const PRODUCT_FAQS = [
+  {
+    q: 'How will I receive the PDF after completing Razorpay payment?',
+    a: 'Immediately after server-side Razorpay signature verification, your PDF study pack is dispatched automatically to your email address and unlocked inside your NotesBazaar Library.',
+  },
+  {
+    q: 'Can I checkout without creating an account first?',
+    a: 'Yes. On the Secure Checkout screen you can either sign in for lifetime dashboard syncing or enter your name and email as a guest for instant email delivery and a signed download link.',
+  },
+  {
+    q: 'Are these PDFs readable on mobile phones, tablets, and laptops?',
+    a: 'Yes. Every study pack is formatted in crisp vector-quality PDF compatible with Android, iOS, iPadOS, Windows, and macOS readers, and supports offline viewing once downloaded.',
+  },
+  {
+    q: 'What if money is debited during UPI checkout but the browser closes?',
+    a: 'Every payment is reconciled directly against Razorpay Orders API. Sign in to My Orders or reach out via Contact Support with your Payment ID to unlock your PDF immediately.',
+  },
+];
 
 const ProductDetail: React.FC<ProductDetailProps> = ({ user }) => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const tabsSectionRef = useRef<HTMLDivElement>(null);
 
   const [note, setNote] = useState<Note | null>(() => getBuiltinNoteById(id) || null);
   const [relatedNotes, setRelatedNotes] = useState<Note[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeImageIdx, setActiveImageIdx] = useState(0);
 
+  // Plan selector state
+  const [selectedPlan, setSelectedPlan] = useState<PlanTierId>('standard');
+
+  // Lower tabs & FAQ state
+  const [activeTab, setActiveTab] = useState<LowerTab>('samples');
+  const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
+
   // Full-screen zoom modal
   const [zoomOpen, setZoomOpen] = useState(false);
   const [zoomScale, setZoomScale] = useState(1);
 
-  // Coupon state
-  const [couponInput, setCouponInput] = useState('');
-  const [appliedCoupon, setAppliedCoupon] = useState<{
-    code: string;
-    discountAmount: number;
-    finalAmount: number;
-  } | null>(null);
-  const [couponLoading, setCouponLoading] = useState(false);
-  const [couponError, setCouponError] = useState('');
-
-  // Payment & Download states
-  const [checkoutBusy, setCheckoutBusy] = useState(false);
-  const [checkoutStage, setCheckoutStage] = useState<string>('');
-  const [checkoutError, setCheckoutError] = useState<string>('');
-  const [demoModalOrder, setDemoModalOrder] = useState<{
-    orderId: string;
-    razorpayOrderId: string;
-    amountInr: number;
-    productTitle: string;
-  } | null>(null);
+  // Feedback states
+  const [copiedLink, setCopiedLink] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [downloadingSample, setDownloadingSample] = useState(false);
   const [downloadMsg, setDownloadMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const canonicalId = resolveCanonicalProductId(id);
@@ -101,9 +99,8 @@ const ProductDetail: React.FC<ProductDetailProps> = ({ user }) => {
     let active = true;
     setLoading(true);
     setActiveImageIdx(0);
-    setAppliedCoupon(null);
-    setCouponError('');
-    setCheckoutError('');
+    setSelectedPlan('standard');
+    setDownloadMsg(null);
 
     Promise.all([apiClient.getProduct(canonicalId || id || ''), apiClient.getProducts()])
       .then(([{ product }, allProducts]) => {
@@ -170,182 +167,72 @@ const ProductDetail: React.FC<ProductDetailProps> = ({ user }) => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [zoomOpen, previewImages.length]);
 
-  const handleApplyCoupon = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!note || !couponInput.trim()) return;
-    setCouponLoading(true);
-    setCouponError('');
-    const res = await apiClient.validateCoupon(note.id, couponInput.trim());
-    setCouponLoading(false);
-    if (res.success && res.data?.valid) {
-      setAppliedCoupon({
-        code: res.data.code,
-        discountAmount: res.data.discountAmount,
-        finalAmount: res.data.finalAmount,
-      });
-    } else {
-      setAppliedCoupon(null);
-      setCouponError(res.message || 'Invalid or expired coupon code.');
-    }
-  };
-
-  const handleVerifiedSuccess = useCallback(
-    (verifyData: any) => {
-      navigate('/thank-you', {
-        state: {
-          orderId: verifyData.orderId,
-          paymentId: verifyData.paymentId,
-          productId: verifyData.productId || note?.id,
-          productTitle: verifyData.productTitle || note?.title,
-          amount: verifyData.amountInr,
-          paymentMethod: verifyData.paymentMethod || 'Razorpay',
-          fileStatus: verifyData.fileStatus || note?.fileStatus || 'file_pending',
-        },
-      });
-    },
-    [navigate, note]
-  );
-
-  const handleBuyNow = async () => {
+  const handleDownloadSamplePdf = async () => {
     if (!note) return;
-    setCheckoutError('');
-
-    if (!user) {
-      navigate('/login', { state: { redirectTo: `/product/${note.id}` } });
-      return;
-    }
-
-    setCheckoutBusy(true);
-    setCheckoutStage('Creating verified order on server...');
-
-    const orderRes = await apiClient.createOrder({
-      productId: note.id,
-      couponCode: appliedCoupon?.code,
+    setDownloadingSample(true);
+    setDownloadMsg(null);
+    const res = await apiClient.downloadFreeSample(note.id, `${note.id}_Free_Sample_Preview.pdf`);
+    setDownloadingSample(false);
+    setDownloadMsg({
+      type: res.success ? 'success' : 'error',
+      text: res.message,
     });
-
-    if (!orderRes.success || !orderRes.data) {
-      setCheckoutBusy(false);
-      setCheckoutStage('');
-      setCheckoutError(orderRes.message || 'Unable to initiate payment order. Please try again.');
-      return;
-    }
-
-    const orderData = orderRes.data;
-
-    // 1. Free 100% coupon order
-    if (orderData.isFreeWithCoupon || orderData.amountInr === 0) {
-      setCheckoutStage('Activating instant library access...');
-      const verifyRes = await apiClient.verifyPayment({
-        razorpay_order_id: orderData.razorpayOrderId,
-        razorpay_payment_id: `pay_free_${Date.now()}`,
-        razorpay_signature: 'free_coupon',
-      });
-      setCheckoutBusy(false);
-      setCheckoutStage('');
-      if (verifyRes.success && verifyRes.data) {
-        handleVerifiedSuccess(verifyRes.data);
-      } else {
-        setCheckoutError(verifyRes.message || 'Could not activate coupon order.');
-      }
-      return;
-    }
-
-    // 2. Demo / Preview Test Mode (when server has no live Razorpay keys configured yet)
-    if (orderData.mode === 'demo' || !orderData.keyId || orderData.keyId === 'rzp_test_demo_mode') {
-      setCheckoutBusy(false);
-      setCheckoutStage('');
-      setDemoModalOrder({
-        orderId: orderData.orderId,
-        razorpayOrderId: orderData.razorpayOrderId,
-        amountInr: orderData.amountInr,
-        productTitle: orderData.productTitle,
-      });
-      return;
-    }
-
-    // 3. Official Razorpay Live / Test Checkout
-    setCheckoutStage('Loading official Razorpay Checkout...');
-    const loaded = await loadRazorpayScript();
-    if (!loaded || !window.Razorpay) {
-      setCheckoutBusy(false);
-      setCheckoutStage('');
-      setCheckoutError('Unable to load Razorpay Checkout script. Please check your internet connection and retry.');
-      return;
-    }
-
-    try {
-      const rzp = new window.Razorpay({
-        key: orderData.keyId,
-        amount: orderData.amountPaise,
-        currency: orderData.currency || 'INR',
-        name: 'NotesBazaar',
-        description: orderData.productTitle,
-        order_id: orderData.razorpayOrderId,
-        prefill: {
-          name: user.displayName,
-          email: user.email,
-          contact: user.phone || '',
-        },
-        theme: { color: '#0B1F3A' },
-        handler: async (response: any) => {
-          setCheckoutBusy(true);
-          setCheckoutStage('Verifying payment signature with server...');
-          const verifyRes = await apiClient.verifyPayment({
-            razorpay_order_id: response.razorpay_order_id,
-            razorpay_payment_id: response.razorpay_payment_id,
-            razorpay_signature: response.razorpay_signature,
-          });
-          setCheckoutBusy(false);
-          setCheckoutStage('');
-          if (verifyRes.success && verifyRes.data) {
-            handleVerifiedSuccess(verifyRes.data);
-          } else {
-            setCheckoutError(
-              verifyRes.message ||
-                'Payment captured but verification delayed. Check My Orders or contact support with your Payment ID.'
-            );
-          }
-        },
-        modal: {
-          ondismiss: () => {
-            setCheckoutBusy(false);
-            setCheckoutStage('');
-          },
-        },
-      });
-
-      rzp.on('payment.failed', (failResp: any) => {
-        setCheckoutBusy(false);
-        setCheckoutStage('');
-        setCheckoutError(
-          failResp?.error?.description || 'Payment failed or was cancelled. You can retry safely.'
-        );
-      });
-
-      rzp.open();
-    } catch (err: any) {
-      setCheckoutBusy(false);
-      setCheckoutStage('');
-      setCheckoutError(err?.message || 'Could not open Razorpay Checkout.');
-    }
   };
 
-  const handleConfirmDemoCheckout = async () => {
-    if (!demoModalOrder) return;
-    setCheckoutBusy(true);
-    setCheckoutStage('Verifying test order and unlocking library...');
-    const verifyRes = await apiClient.verifyPayment({
-      razorpay_order_id: demoModalOrder.razorpayOrderId,
-      razorpay_payment_id: `pay_test_${Date.now()}`,
-      razorpay_signature: 'test_mode_verified',
+  const handleAddToCart = () => {
+    if (!note) return;
+    const planOptions = getPlanOptionsForNote(note);
+    const chosen = planOptions.find((p) => p.id === selectedPlan) || planOptions[0];
+    const planPrice = computePlanPrice(note.price, selectedPlan);
+
+    addToCart({
+      productId: note.id,
+      title: note.title,
+      examType: String(note.examType),
+      category: note.category,
+      planId: selectedPlan,
+      planLabel: chosen.label,
+      basePrice: note.price,
+      planPrice,
+      originalPrice: note.originalPrice,
+      thumbnail: previewImages[0] || '',
+      pagesCount: note.pagesCount,
     });
-    setCheckoutBusy(false);
-    setCheckoutStage('');
-    setDemoModalOrder(null);
-    if (verifyRes.success && verifyRes.data) {
-      handleVerifiedSuccess(verifyRes.data);
-    } else {
-      setCheckoutError(verifyRes.message || 'Test order verification failed.');
+    openCartDrawer();
+  };
+
+  const handleBuyNow = () => {
+    if (!note) return;
+    navigate('/checkout', {
+      state: {
+        productId: note.id,
+        planId: note.price === 0 ? 'standard' : selectedPlan,
+      },
+    });
+  };
+
+  const handleClaimAndDownloadFree = async () => {
+    if (!note || note.price !== 0) return;
+    setDownloading(true);
+    setDownloadMsg(null);
+    try {
+      // If user is signed in with Firebase Auth, record entitlement in Firestore Library too
+      if (auth.currentUser) {
+        await claimFreeProductFirestore(note).catch(() => {});
+      }
+      const res = await apiClient.downloadAuthorizedFile(
+        note.id,
+        undefined,
+        note.fileName || `${note.id}.pdf`
+      );
+      setDownloadMsg({
+        type: res.success ? 'success' : 'error',
+        text: res.success
+          ? 'Free study pack PDF download started! Saved for offline study.'
+          : res.message || 'Unable to download free study pack right now.',
+      });
+    } finally {
+      setDownloading(false);
     }
   };
 
@@ -353,19 +240,39 @@ const ProductDetail: React.FC<ProductDetailProps> = ({ user }) => {
     if (!note) return;
     setDownloading(true);
     setDownloadMsg(null);
-    const res = await apiClient.downloadProduct(note.id);
+    const res = await apiClient.downloadAuthorizedFile(
+      note.id,
+      undefined,
+      note.fileName || `${note.id}.pdf`
+    );
     setDownloading(false);
-    if (res.success && res.data?.authorized) {
-      triggerBrowserPdfDownload(res.data);
-      setDownloadMsg({
-        type: 'success',
-        text: `Download started (${res.data.remainingDownloads} downloads remaining).`,
-      });
-    } else {
-      setDownloadMsg({
-        type: 'error',
-        text: res.message || 'Unable to authorize download.',
-      });
+    setDownloadMsg({
+      type: res.success ? 'success' : 'error',
+      text: res.success ? res.message : res.message || 'Unable to authorize download.',
+    });
+  };
+
+  const handleShareProduct = async () => {
+    const shareUrl = window.location.href;
+    try {
+      if (navigator.share && note) {
+        await navigator.share({
+          title: note.title,
+          text: `${note.title} – Exam PDF Study Pack on NotesBazaar`,
+          url: shareUrl,
+        });
+        return;
+      }
+    } catch {
+      // Fallback to clipboard copy
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2500);
+    } catch {
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2500);
     }
   };
 
@@ -373,8 +280,8 @@ const ProductDetail: React.FC<ProductDetailProps> = ({ user }) => {
     return (
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-          <div className="lg:col-span-7 h-[460px] rounded-2xl bg-slate-200/70 dark:bg-slate-800/60 animate-pulse" />
-          <div className="lg:col-span-5 h-[460px] rounded-2xl bg-slate-200/70 dark:bg-slate-800/60 animate-pulse" />
+          <div className="lg:col-span-6 h-[460px] rounded-2xl bg-slate-200/70 dark:bg-slate-800/60 animate-pulse" />
+          <div className="lg:col-span-6 h-[460px] rounded-2xl bg-slate-200/70 dark:bg-slate-800/60 animate-pulse" />
         </div>
       </div>
     );
@@ -390,7 +297,7 @@ const ProductDetail: React.FC<ProductDetailProps> = ({ user }) => {
         </p>
         <Link
           to="/shop"
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 dark:bg-blue-600 text-white text-sm font-semibold"
+          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-violet-700 hover:bg-violet-800 text-white text-sm font-semibold"
         >
           <ArrowLeft size={16} /> Back to All Notes
         </Link>
@@ -398,63 +305,84 @@ const ProductDetail: React.FC<ProductDetailProps> = ({ user }) => {
     );
   }
 
-  const finalPrice = appliedCoupon ? appliedCoupon.finalAmount : note.price;
-  const hasOriginal = Boolean(note.originalPrice && note.originalPrice > finalPrice);
+  const isFreeProduct = note.price === 0;
+  const planOptions = getPlanOptionsForNote(note);
+  const selectedPrice = isFreeProduct ? 0 : computePlanPrice(note.price, selectedPlan);
+  const adjustedOriginal =
+    !isFreeProduct && note.originalPrice && note.originalPrice > note.price
+      ? selectedPlan === 'pro_bundle'
+        ? note.originalPrice + 199
+        : note.originalPrice
+      : undefined;
+  const hasOriginal = Boolean(adjustedOriginal && adjustedOriginal > selectedPrice);
   const discountPct = hasOriginal
-    ? Math.round(((note.originalPrice! - finalPrice) / note.originalPrice!) * 100)
+    ? Math.round(((adjustedOriginal! - selectedPrice) / adjustedOriginal!) * 100)
     : 0;
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 w-full">
-      {/* Breadcrumb */}
-      <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs sm:text-sm text-slate-500 dark:text-slate-400 mb-6 overflow-x-auto whitespace-nowrap">
-        <Link to="/" className="hover:text-primary transition-colors">Home</Link>
-        <span>/</span>
-        <Link to="/shop" className="hover:text-primary transition-colors">All Notes</Link>
-        <span>/</span>
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-9 w-full">
+      {/* Breadcrumb (Screenshot 1 rhythm) */}
+      <nav
+        aria-label="Breadcrumb"
+        className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm text-slate-500 dark:text-slate-400 mb-5 overflow-x-auto whitespace-nowrap no-scrollbar"
+      >
+        <Link to="/" className="hover:text-violet-700 dark:hover:text-violet-400 transition-colors">
+          Home
+        </Link>
+        <ChevronRight size={13} className="text-slate-400 shrink-0" />
+        <Link to="/shop" className="hover:text-violet-700 dark:hover:text-violet-400 transition-colors">
+          Notes
+        </Link>
+        <ChevronRight size={13} className="text-slate-400 shrink-0" />
+        <Link
+          to={`/shop?exam=${encodeURIComponent(String(note.examType))}`}
+          className="hover:text-violet-700 dark:hover:text-violet-400 transition-colors"
+        >
+          {note.examType}
+        </Link>
+        <ChevronRight size={13} className="text-slate-400 shrink-0" />
         <span className="text-slate-900 dark:text-slate-200 font-semibold truncate">{note.title}</span>
       </nav>
 
-      {/* Main Responsive 2-Column Product Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
-        {/* LEFT COLUMN: Sample Pages Gallery + Details + Reviews */}
-        <div className="lg:col-span-7 space-y-8 min-w-0">
-          {/* Interactive Sample Page Viewer */}
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 overflow-hidden shadow-xs">
-            <div className="relative aspect-[4/3] sm:aspect-[16/11] bg-slate-100 dark:bg-slate-950 overflow-hidden group">
+      {/* Main 2-Column Storefront Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-10 items-start">
+        {/* LEFT COLUMN: Cover Showcase + Dual Preview Buttons + Thumbnails */}
+        <div className="lg:col-span-6 space-y-4 min-w-0">
+          {/* Showcase Cover Card */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 overflow-hidden shadow-sm">
+            <div className="relative aspect-[4/3] sm:aspect-[5/4] bg-slate-50 dark:bg-slate-950 overflow-hidden">
               <img
                 src={previewImages[activeImageIdx] || previewImages[0]}
-                alt={`${note.title} – Sample Page ${activeImageIdx + 1}`}
+                alt={`${note.title} – Preview ${activeImageIdx + 1}`}
                 onClick={() => {
                   setZoomScale(1);
                   setZoomOpen(true);
                 }}
-                className="w-full h-full object-contain p-2 sm:p-4 cursor-zoom-in transition-transform duration-300"
+                className="w-full h-full object-contain p-3 sm:p-5 cursor-zoom-in transition-transform duration-300"
               />
 
-              <button
-                onClick={() => {
-                  setZoomScale(1);
-                  setZoomOpen(true);
-                }}
-                className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900/85 hover:bg-slate-900 text-white text-xs font-semibold backdrop-blur-sm cursor-pointer"
-              >
-                <ZoomIn size={14} /> Zoom Preview
-              </button>
+              {/* Single crisp corner discount indicator */}
+              {hasOriginal && discountPct >= 10 && (
+                <span className="absolute top-3 right-3 px-2.5 py-1 rounded-lg bg-violet-700 text-white text-xs font-extrabold tabular-nums shadow-sm">
+                  {discountPct}% OFF
+                </span>
+              )}
 
               {previewImages.length > 1 && (
                 <>
                   <button
+                    type="button"
                     onClick={() => setActiveImageIdx((i) => (i - 1 + previewImages.length) % previewImages.length)}
                     aria-label="Previous sample page"
-                    className="absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 dark:bg-slate-900/90 text-slate-800 dark:text-white border border-slate-200 dark:border-slate-700 flex items-center justify-center shadow-sm hover:scale-105 transition-transform cursor-pointer"
+                    className="absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/95 dark:bg-slate-900/95 text-slate-800 dark:text-white border border-slate-200 dark:border-slate-700 flex items-center justify-center shadow-sm hover:scale-105 transition-transform cursor-pointer"
                   >
                     <ChevronLeft size={18} />
                   </button>
                   <button
+                    type="button"
                     onClick={() => setActiveImageIdx((i) => (i + 1) % previewImages.length)}
                     aria-label="Next sample page"
-                    className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 dark:bg-slate-900/90 text-slate-800 dark:text-white border border-slate-200 dark:border-slate-700 flex items-center justify-center shadow-sm hover:scale-105 transition-transform cursor-pointer"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/95 dark:bg-slate-900/95 text-slate-800 dark:text-white border border-slate-200 dark:border-slate-700 flex items-center justify-center shadow-sm hover:scale-105 transition-transform cursor-pointer"
                   >
                     <ChevronRight size={18} />
                   </button>
@@ -464,172 +392,195 @@ const ProductDetail: React.FC<ProductDetailProps> = ({ user }) => {
 
             {/* Thumbnail Strip */}
             {previewImages.length > 1 && (
-              <div className="p-3 sm:p-4 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2.5 overflow-x-auto">
+              <div className="p-3 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2.5 overflow-x-auto no-scrollbar">
                 {previewImages.map((img, idx) => (
                   <button
                     key={idx}
+                    type="button"
                     onClick={() => setActiveImageIdx(idx)}
-                    className={`relative w-16 h-16 sm:w-20 sm:h-16 rounded-xl overflow-hidden border-2 shrink-0 transition-all cursor-pointer ${
+                    className={`relative w-16 h-14 sm:w-20 sm:h-16 rounded-xl overflow-hidden border-2 shrink-0 transition-all cursor-pointer ${
                       idx === activeImageIdx
-                        ? 'border-blue-600 ring-2 ring-blue-500/20'
+                        ? 'border-violet-700 ring-2 ring-violet-600/20'
                         : 'border-slate-200 dark:border-slate-800 opacity-70 hover:opacity-100'
                     }`}
                   >
-                    <img src={img} alt={`Page ${idx + 1}`} className="w-full h-full object-cover object-top" />
+                    <img src={img} alt={`Sample page ${idx + 1}`} className="w-full h-full object-cover object-top" />
                   </button>
                 ))}
               </div>
             )}
           </div>
 
-          {/* Mobile Quick Title + Specs (Visible below gallery on < lg, hidden on desktop since right panel is alongside) */}
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-5 sm:p-7 space-y-6">
-            <div>
-              <h2 className="text-lg sm:text-xl font-bold font-heading text-slate-900 dark:text-white mb-2.5">
-                About This Study Pack
-              </h2>
-              <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed">
-                {note.description}
-              </p>
-            </div>
-
-            {note.keyTopics && note.keyTopics.length > 0 && (
-              <div className="pt-5 border-t border-slate-100 dark:border-slate-800">
-                <h3 className="text-base font-bold text-slate-900 dark:text-white mb-3.5">
-                  Topics &amp; Chapters Covered
-                </h3>
-                <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {note.keyTopics.map((topic, idx) => (
-                    <li key={idx} className="flex items-start gap-2.5 text-sm text-slate-700 dark:text-slate-300">
-                      <CheckCircle2 size={16} className="text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                      <span>{topic}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {note.examSuitability && note.examSuitability.length > 0 && (
-              <div className="pt-5 border-t border-slate-100 dark:border-slate-800">
-                <h3 className="text-base font-bold text-slate-900 dark:text-white mb-3">
-                  Ideal For These Examinations
-                </h3>
-                <p className="text-sm text-slate-600 dark:text-slate-300 font-medium leading-relaxed">
-                  {note.examSuitability.join(' · ')}
-                </p>
-              </div>
-            )}
-          </div>
-
-          {/* Verified Reviews */}
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-5 sm:p-7">
-            <ReviewSystem
-              productId={note.id}
-              user={user}
-              onReviewStatsUpdate={(avg, count) =>
-                setNote((prev) => (prev ? { ...prev, rating: avg, reviewsCount: count } : prev))
-              }
-            />
+          {/* Screenshot 1-inspired Dual Preview Outline Buttons */}
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setZoomScale(1);
+                setZoomOpen(true);
+              }}
+              className="py-3 px-4 rounded-xl bg-white dark:bg-slate-900 border border-violet-200 dark:border-violet-800/70 text-violet-700 dark:text-violet-300 hover:bg-violet-50 dark:hover:bg-violet-950/40 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-2xs"
+            >
+              <Eye size={16} />
+              <span>Preview Sample</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadSamplePdf}
+              disabled={downloadingSample}
+              className="py-3 px-4 rounded-xl bg-white dark:bg-slate-900 border border-violet-200 dark:border-violet-800/70 text-violet-700 dark:text-violet-300 hover:bg-violet-50 dark:hover:bg-violet-950/40 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-2xs disabled:opacity-60"
+            >
+              {downloadingSample ? <Loader2 size={16} className="animate-spin" /> : <FileText size={16} />}
+              <span>{downloadingSample ? 'Preparing Sample...' : 'Free 2-Page Sample PDF'}</span>
+            </button>
           </div>
         </div>
 
-        {/* RIGHT COLUMN: Sticky Contiguous Purchase Card */}
-        <aside className="lg:col-span-5 lg:sticky lg:top-24 space-y-5 min-w-0">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-5">
-            {/* Unboxed Metadata Kicker */}
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
+        {/* RIGHT COLUMN: Product Header + Contiguous Plan & Purchase Card + What's Inside */}
+        <div className="lg:col-span-6 space-y-6 min-w-0">
+          {/* Unboxed Metadata + Title + Description */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold text-violet-700 dark:text-violet-400">
               <span>
                 {[note.examType, note.pagesCount, note.productType || 'Digital PDF'].filter(Boolean).join(' · ')}
               </span>
+              {note.isBestseller && <span className="text-amber-600 dark:text-amber-400">· Featured Edition</span>}
+            </div>
+
+            <h1 className="text-2xl sm:text-3xl font-extrabold font-heading text-slate-900 dark:text-white leading-tight tracking-tight">
+              {note.title}
+            </h1>
+
+            <p className="text-sm sm:text-[15px] text-slate-600 dark:text-slate-300 leading-relaxed">
+              {note.description}
+            </p>
+
+            {/* Authentic rating & delivery summary line (no fabricated counters) */}
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-400">
               {note.reviewsCount > 0 && note.rating > 0 && (
-                <span className="inline-flex items-center gap-1 text-slate-800 dark:text-slate-200 tabular-nums">
-                  <Star size={13} className="text-amber-500 fill-amber-500" />
-                  {note.rating.toFixed(1)} ({note.reviewsCount})
-                </span>
-              )}
-            </div>
-
-            <div>
-              <h1 className="text-2xl sm:text-[26px] font-extrabold font-heading text-slate-900 dark:text-white leading-tight">
-                {note.title}
-              </h1>
-              {note.updatedLabel && (
-                <p className="text-xs sm:text-sm font-medium text-blue-700 dark:text-blue-400 mt-1.5">
-                  {note.updatedLabel}
-                </p>
-              )}
-            </div>
-
-            {/* Pricing Block */}
-            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950/80 border border-slate-200/80 dark:border-slate-800">
-              <div className="flex items-baseline gap-2.5 flex-wrap">
-                <span className="text-3xl font-extrabold text-slate-900 dark:text-white tabular-nums">
-                  ₹{finalPrice}
-                </span>
-                {hasOriginal && (
-                  <span className="text-base text-slate-400 line-through tabular-nums">₹{note.originalPrice}</span>
-                )}
-                {discountPct >= 5 && (
-                  <span className="text-xs font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                    Save {discountPct}%
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('reviews');
+                    tabsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }}
+                  className="inline-flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white cursor-pointer hover:text-violet-700"
+                >
+                  <Star size={14} className="text-amber-500 fill-amber-500" />
+                  <span className="tabular-nums">{note.rating.toFixed(1)}</span>
+                  <span className="font-normal text-slate-500 dark:text-slate-400">
+                    ({note.reviewsCount} verified {note.reviewsCount === 1 ? 'review' : 'reviews'})
                   </span>
+                </button>
+              )}
+              <span className="inline-flex items-center gap-1.5">
+                <Mail size={14} className="text-violet-700 dark:text-violet-400 shrink-0" />
+                <span>Instant Email &amp; Library PDF Delivery</span>
+              </span>
+              {note.updatedLabel && (
+                <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 font-medium">
+                  <ShieldCheck size={14} className="shrink-0" />
+                  <span>{note.updatedLabel}</span>
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Contiguous Pricing & Plan Selector Card (Screenshot 1 centerpiece) */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-5">
+            {/* Price Display */}
+            <div>
+              <div className="flex items-baseline gap-2.5 flex-wrap">
+                {isFreeProduct ? (
+                  <>
+                    <span className="text-3xl sm:text-[34px] font-extrabold font-heading text-emerald-700 dark:text-emerald-400 tracking-tight">
+                      FREE
+                    </span>
+                    <span className="text-sm font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+                      ₹0 · Instant Starter Pack
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-3xl sm:text-[34px] font-extrabold font-heading text-slate-900 dark:text-white tabular-nums tracking-tight">
+                      ₹{selectedPrice}
+                    </span>
+                    {hasOriginal && (
+                      <span className="text-base text-slate-400 line-through tabular-nums">₹{adjustedOriginal}</span>
+                    )}
+                    {discountPct >= 5 && (
+                      <span className="text-xs font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                        Save {discountPct}%
+                      </span>
+                    )}
+                  </>
                 )}
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                One-time payment · Instant digital library access · Up to {note.downloadLimit || 5} secure downloads
+                {isFreeProduct
+                  ? 'Zero cost · No payment required · Authentic multi-page study PDF'
+                  : 'Inclusive of all taxes · One-time payment · Instant email & dashboard access'}
               </p>
             </div>
 
-            {/* Coupon Code Input (only if not already owned) */}
-            {!isOwned && (
-              <div className="space-y-2">
-                <form onSubmit={handleApplyCoupon} className="flex gap-2">
-                  <div className="relative flex-grow">
-                    <Tag size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                    <input
-                      type="text"
-                      value={couponInput}
-                      onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                      placeholder="Have a coupon code?"
-                      className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm font-mono uppercase text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={couponLoading || !couponInput.trim()}
-                    className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs sm:text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer shrink-0"
-                  >
-                    {couponLoading ? '...' : 'Apply'}
-                  </button>
-                </form>
-                {appliedCoupon && (
-                  <div className="flex items-center justify-between text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                    <span>
-                      Coupon {appliedCoupon.code} applied (-₹{appliedCoupon.discountAmount})
-                    </span>
-                    <button
-                      onClick={() => {
-                        setAppliedCoupon(null);
-                        setCouponInput('');
-                      }}
-                      className="underline cursor-pointer"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                )}
-                {couponError && <p className="text-xs font-semibold text-red-600 dark:text-red-400">{couponError}</p>}
+            {/* SELECT YOUR PLAN Radio Cards */}
+            {!isOwned && !isFreeProduct && (
+              <div className="space-y-2.5">
+                <p className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400">
+                  Select Your Plan
+                </p>
+                <div className="space-y-2.5" role="radiogroup" aria-label="Select study pack plan">
+                  {planOptions.map((plan) => {
+                    const isSelected = selectedPlan === plan.id;
+                    const priceForPlan = computePlanPrice(note.price, plan.id);
+                    return (
+                      <button
+                        key={plan.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={isSelected}
+                        onClick={() => setSelectedPlan(plan.id)}
+                        className={`w-full text-left p-3.5 sm:p-4 rounded-xl border-2 transition-all flex items-start justify-between gap-3 cursor-pointer ${
+                          isSelected
+                            ? 'border-violet-700 bg-violet-50/50 dark:bg-violet-950/25 shadow-2xs'
+                            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/40 hover:border-violet-300 dark:hover:border-violet-800'
+                        }`}
+                      >
+                        <div className="flex items-start gap-3 min-w-0">
+                          <span
+                            className={`mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                              isSelected
+                                ? 'border-violet-700 bg-white dark:bg-slate-900'
+                                : 'border-slate-300 dark:border-slate-600'
+                            }`}
+                          >
+                            {isSelected && <span className="w-2 h-2 rounded-full bg-violet-700" />}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
+                              {plan.label}
+                            </p>
+                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                              {plan.subtitle}
+                            </p>
+                            {plan.badge && (
+                              <span className="inline-block mt-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                                {plan.badge}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <span className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white tabular-nums shrink-0">
+                          ₹{priceForPlan}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
-            {/* Status Alerts */}
-            {checkoutError && (
-              <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-xs sm:text-sm text-red-700 dark:text-red-300 flex items-start gap-2">
-                <AlertCircle size={16} className="shrink-0 mt-0.5" />
-                <span>{checkoutError}</span>
-              </div>
-            )}
-
+            {/* Download Feedback */}
             {downloadMsg && (
               <div
                 className={`p-3.5 rounded-xl border text-xs sm:text-sm flex items-start gap-2 ${
@@ -647,79 +598,292 @@ const ProductDetail: React.FC<ProductDetailProps> = ({ user }) => {
               </div>
             )}
 
-            {/* Primary Action CTA */}
-            {isOwned ? (
+            {/* Primary & Secondary Action Stack */}
+            {isFreeProduct ? (
               <div className="space-y-2.5">
                 <button
-                  onClick={handleDownloadNow}
+                  type="button"
+                  onClick={handleClaimAndDownloadFree}
                   disabled={downloading}
-                  className="w-full py-3.5 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
+                  className="w-full py-3.5 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer shadow-md shadow-emerald-700/20"
                 >
                   {downloading ? <Loader2 size={18} className="animate-spin" /> : <Download size={18} />}
-                  {downloading ? 'Authorizing PDF...' : 'Download Verified PDF'}
+                  <span>{downloading ? 'Preparing Free PDF...' : 'Download Free PDF Now (₹0)'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleBuyNow}
+                  className="w-full py-3 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                >
+                  <Mail size={15} /> Email Copy &amp; Receipt (₹0)
+                </button>
+              </div>
+            ) : isOwned ? (
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={handleDownloadNow}
+                  disabled={downloading}
+                  className="w-full py-3.5 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer shadow-sm"
+                >
+                  {downloading ? <Loader2 size={18} className="animate-spin" /> : <Download size={18} />}
+                  <span>{downloading ? 'Authorizing PDF...' : 'Download Verified PDF'}</span>
                 </button>
                 <Link
                   to="/dashboard/library"
-                  className="w-full py-2.5 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                  className="w-full py-3 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-sm flex items-center justify-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
                 >
                   Open in My Library
                 </Link>
               </div>
             ) : (
-              <button
-                onClick={handleBuyNow}
-                disabled={checkoutBusy}
-                className="w-full py-3.5 px-5 rounded-xl bg-slate-900 dark:bg-blue-600 hover:bg-blue-700 dark:hover:bg-blue-500 text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors shadow-md disabled:opacity-60 cursor-pointer"
-              >
-                {checkoutBusy ? (
-                  <>
-                    <Loader2 size={18} className="animate-spin" />
-                    <span>{checkoutStage || 'Processing...'}</span>
-                  </>
-                ) : (
-                  <>
-                    <CreditCard size={18} />
-                    <span>{user ? `Buy Now · ₹${finalPrice}` : `Sign In to Buy · ₹${finalPrice}`}</span>
-                  </>
-                )}
-              </button>
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={handleAddToCart}
+                  className="w-full py-3.5 px-5 rounded-xl bg-violet-700 hover:bg-violet-800 text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors shadow-md shadow-violet-700/20 cursor-pointer"
+                >
+                  <ShoppingCart size={18} />
+                  <span>Add to Cart</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleBuyNow}
+                  className="w-full py-3.5 px-5 rounded-xl bg-white dark:bg-slate-900 border-2 border-violet-700 dark:border-violet-500 text-violet-700 dark:text-violet-300 hover:bg-violet-50 dark:hover:bg-violet-950/40 font-bold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <Zap size={18} />
+                  <span>Buy Now · ₹{selectedPrice}</span>
+                </button>
+              </div>
             )}
 
-            {/* Authentic File Availability Note when PDF is pending admin upload */}
+            {/* Authentic File Pending Notice */}
             {note.fileStatus === 'file_pending' && (
               <p className="text-[11px] text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/40 rounded-xl p-3 leading-relaxed">
-                <strong>Admin Upload Notice:</strong> Digital entitlement activates immediately upon purchase; the
-                final PDF file is currently marked <em>file_pending</em> until uploaded via Admin Panel.
+                <strong>Delivery Notice:</strong> The updated PDF edition for this study pack is currently being finalized. Download unlocks automatically in your Library once uploaded.
               </p>
             )}
 
-            {/* Trust Guarantees */}
-            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2.5 text-xs text-slate-600 dark:text-slate-400">
-              <div className="flex items-center gap-2.5">
-                <ShieldCheck size={16} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span>Official Razorpay payment verification (UPI, Cards, NetBanking)</span>
-              </div>
-              <div className="flex items-center gap-2.5">
-                <Lock size={16} className="text-blue-600 dark:text-blue-400 shrink-0" />
-                <span>Private Google Drive storage &amp; entitlement-protected downloads</span>
-              </div>
-              <div className="flex items-center gap-2.5">
-                <RefreshCw size={16} className="text-slate-500 shrink-0" />
-                <span>Automatic order reconciliation if UPI redirect is interrupted</span>
-              </div>
+            {/* Compact Security Guarantee Line */}
+            <div className="pt-3.5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheck size={14} className="text-emerald-600 shrink-0" />
+                <span>{isFreeProduct ? 'Verified Free Study Pack' : 'Official Razorpay · UPI & Cards'}</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <Lock size={14} className="text-violet-600 dark:text-violet-400 shrink-0" />
+                <span>Protected Digital Delivery</span>
+              </span>
             </div>
           </div>
-        </aside>
+
+          {/* What's Inside? Checklist (Screenshot 1 rhythm) */}
+          {((note.keyTopics && note.keyTopics.length > 0) ||
+            (note.examSuitability && note.examSuitability.length > 0)) && (
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-5 sm:p-6 space-y-5">
+              {note.keyTopics && note.keyTopics.length > 0 && (
+                <div>
+                  <h2 className="flex items-center gap-2 text-base sm:text-lg font-extrabold font-heading text-slate-900 dark:text-white mb-3.5">
+                    <BookOpen size={18} className="text-violet-700 dark:text-violet-400" />
+                    <span>What&apos;s Inside?</span>
+                  </h2>
+                  <ul className="space-y-2.5">
+                    {note.keyTopics.map((topic, idx) => (
+                      <li key={idx} className="flex items-start gap-2.5 text-sm text-slate-700 dark:text-slate-300">
+                        <CheckCircle2
+                          size={16}
+                          className="text-violet-700 dark:text-violet-400 shrink-0 mt-0.5"
+                        />
+                        <span>
+                          <span className="font-semibold text-slate-400 dark:text-slate-500 mr-1.5 tabular-nums">
+                            {idx + 1}.
+                          </span>
+                          {topic}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {note.examSuitability && note.examSuitability.length > 0 && (
+                <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+                    Ideal For These Exams
+                  </p>
+                  <p className="text-sm font-medium text-slate-700 dark:text-slate-300 leading-relaxed">
+                    {note.examSuitability.join(' · ')}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Tabbed Lower Section: Sample Pages | Reviews | FAQ (Screenshot 1 rhythm) */}
+      <section
+        ref={tabsSectionRef}
+        id="nb-product-tabs"
+        className="mt-10 sm:mt-12 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs overflow-hidden"
+      >
+        {/* Tab Header Bar */}
+        <div
+          role="tablist"
+          aria-label="Product details sections"
+          className="grid grid-cols-3 border-b border-slate-200 dark:border-slate-800"
+        >
+          {[
+            { id: 'samples' as LowerTab, label: 'Sample Pages', count: previewImages.length },
+            { id: 'reviews' as LowerTab, label: 'Reviews', count: note.reviewsCount || 0 },
+            { id: 'faq' as LowerTab, label: 'FAQ', count: PRODUCT_FAQS.length },
+          ].map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveTab(tab.id)}
+                className={`py-4 px-3 text-xs sm:text-sm font-bold transition-colors relative flex items-center justify-center gap-1.5 cursor-pointer ${
+                  active
+                    ? 'text-violet-700 dark:text-violet-400'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <span>{tab.label}</span>
+                {tab.count > 0 && (
+                  <span
+                    className={`text-[11px] font-semibold tabular-nums ${
+                      active ? 'text-violet-700 dark:text-violet-400' : 'text-slate-400 dark:text-slate-500'
+                    }`}
+                  >
+                    ({tab.count})
+                  </span>
+                )}
+                {active && (
+                  <span className="absolute bottom-0 left-3 right-3 h-[2.5px] rounded-t-full bg-violet-700 dark:bg-violet-400" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Tab Body */}
+        <div className="p-5 sm:p-7">
+          {activeTab === 'samples' && (
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base sm:text-lg font-bold font-heading text-slate-900 dark:text-white">
+                    Inside Sample Pages Preview
+                  </h3>
+                  <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                    Tap any sample page below to inspect handwriting clarity, structure, and exam formatting at up to 300% zoom.
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {previewImages.map((img, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => {
+                      setActiveImageIdx(idx);
+                      setZoomScale(1);
+                      setZoomOpen(true);
+                    }}
+                    className="group relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 aspect-[4/3] text-left cursor-pointer hover:border-violet-500 transition-colors"
+                  >
+                    <img
+                      src={img}
+                      alt={`${note.title} sample page ${idx + 1}`}
+                      loading="lazy"
+                      className="w-full h-full object-cover object-top group-hover:scale-[1.02] transition-transform duration-300"
+                    />
+                    <span className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900/80 text-white text-[11px] font-semibold backdrop-blur-xs">
+                      <ZoomIn size={12} /> Page {idx + 1}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'reviews' && (
+            <ReviewSystem
+              productId={note.id}
+              user={user}
+              onReviewStatsUpdate={(avg, count) =>
+                setNote((prev) => (prev ? { ...prev, rating: avg, reviewsCount: count } : prev))
+              }
+            />
+          )}
+
+          {activeTab === 'faq' && (
+            <div className="space-y-3 max-w-3xl">
+              {PRODUCT_FAQS.map((item, idx) => {
+                const isOpen = openFaqIdx === idx;
+                return (
+                  <div
+                    key={idx}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden bg-slate-50/50 dark:bg-slate-950/50"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setOpenFaqIdx(isOpen ? null : idx)}
+                      className="w-full px-4 py-3.5 text-left flex items-center justify-between gap-4 font-semibold text-sm text-slate-900 dark:text-white cursor-pointer"
+                    >
+                      <span>{item.q}</span>
+                      <ChevronDown
+                        size={16}
+                        className={`text-slate-400 shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`}
+                      />
+                    </button>
+                    {isOpen && (
+                      <div className="px-4 pb-4 pt-2 border-t border-slate-200/70 dark:border-slate-800 text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                        {item.a}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Share this product bar (Screenshot 1 footer detail) */}
+      <div className="mt-6 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+        <span className="text-sm font-bold text-slate-800 dark:text-slate-200">Share this product</span>
+        <button
+          type="button"
+          onClick={handleShareProduct}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-violet-400 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:text-violet-700 dark:hover:text-violet-400 transition-colors cursor-pointer"
+        >
+          {copiedLink ? (
+            <>
+              <Check size={15} className="text-emerald-600" />
+              <span className="text-emerald-700 dark:text-emerald-400">Link Copied</span>
+            </>
+          ) : (
+            <>
+              <Share2 size={15} />
+              <span>Copy Study Pack Link</span>
+            </>
+          )}
+        </button>
       </div>
 
       {/* Related Study Packs */}
       {relatedNotes.length > 0 && (
-        <section className="mt-14 pt-10 border-t border-slate-200/80 dark:border-slate-800">
+        <section className="mt-12 pt-10 border-t border-slate-200/80 dark:border-slate-800">
           <div className="flex items-center justify-between gap-4 mb-6">
             <h2 className="text-xl sm:text-2xl font-extrabold font-heading text-slate-900 dark:text-white">
               More Exam Study Packs
             </h2>
-            <Link to="/shop" className="text-sm font-semibold text-blue-700 dark:text-blue-400 hover:underline">
+            <Link to="/shop" className="text-sm font-semibold text-violet-700 dark:text-violet-400 hover:underline">
               Browse All
             </Link>
           </div>
@@ -739,15 +903,30 @@ const ProductDetail: React.FC<ProductDetailProps> = ({ user }) => {
       <div className="md:hidden fixed bottom-[60px] left-0 right-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border-t border-slate-200 dark:border-slate-800 px-4 py-2.5 flex items-center justify-between gap-3 shadow-lg">
         <div className="min-w-0">
           <div className="flex items-baseline gap-1.5">
-            <span className="text-lg font-extrabold text-slate-900 dark:text-white tabular-nums">₹{finalPrice}</span>
+            <span className={`text-lg font-extrabold tabular-nums ${isFreeProduct ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-900 dark:text-white'}`}>
+              {isFreeProduct ? 'FREE' : `₹${selectedPrice}`}
+            </span>
             {hasOriginal && (
-              <span className="text-xs text-slate-400 line-through tabular-nums">₹{note.originalPrice}</span>
+              <span className="text-xs text-slate-400 line-through tabular-nums">₹{adjustedOriginal}</span>
             )}
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{note.pagesCount || 'Instant PDF'}</p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+            {isFreeProduct ? 'Free Starter PDF · ₹0' : selectedPlan === 'pro_bundle' ? 'Notes + Practice Pack' : note.pagesCount || 'Instant PDF'}
+          </p>
         </div>
-        {isOwned ? (
+        {isFreeProduct ? (
           <button
+            type="button"
+            onClick={handleClaimAndDownloadFree}
+            disabled={downloading}
+            className="px-5 min-h-[42px] rounded-xl bg-emerald-600 text-white font-bold text-sm shrink-0 cursor-pointer flex items-center gap-1.5"
+          >
+            <Download size={15} />
+            <span>{downloading ? 'Loading...' : 'Download Free'}</span>
+          </button>
+        ) : isOwned ? (
+          <button
+            type="button"
             onClick={handleDownloadNow}
             disabled={downloading}
             className="px-5 min-h-[42px] rounded-xl bg-emerald-600 text-white font-bold text-sm shrink-0 cursor-pointer"
@@ -755,13 +934,24 @@ const ProductDetail: React.FC<ProductDetailProps> = ({ user }) => {
             {downloading ? 'Loading...' : 'Download PDF'}
           </button>
         ) : (
-          <button
-            onClick={handleBuyNow}
-            disabled={checkoutBusy}
-            className="px-5 min-h-[42px] rounded-xl bg-slate-900 dark:bg-blue-600 text-white font-bold text-sm shrink-0 cursor-pointer"
-          >
-            {checkoutBusy ? 'Processing...' : user ? `Buy Now · ₹${finalPrice}` : 'Sign In & Buy'}
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleAddToCart}
+              aria-label="Add to Cart"
+              className="w-[42px] h-[42px] rounded-xl border border-violet-700 text-violet-700 dark:text-violet-400 flex items-center justify-center cursor-pointer"
+            >
+              <ShoppingCart size={17} />
+            </button>
+            <button
+              type="button"
+              onClick={handleBuyNow}
+              className="px-4 min-h-[42px] rounded-xl bg-violet-700 hover:bg-violet-800 text-white font-bold text-sm shrink-0 cursor-pointer flex items-center gap-1.5"
+            >
+              <Zap size={15} />
+              <span>Buy Now</span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -779,6 +969,7 @@ const ProductDetail: React.FC<ProductDetailProps> = ({ user }) => {
             </span>
             <div className="flex items-center gap-2">
               <button
+                type="button"
                 onClick={() => setZoomScale((s) => Math.max(1, Number((s - 0.5).toFixed(1))))}
                 className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 cursor-pointer"
                 aria-label="Zoom out"
@@ -787,6 +978,7 @@ const ProductDetail: React.FC<ProductDetailProps> = ({ user }) => {
               </button>
               <span className="text-xs font-mono w-12 text-center tabular-nums">{Math.round(zoomScale * 100)}%</span>
               <button
+                type="button"
                 onClick={() => setZoomScale((s) => Math.min(3, Number((s + 0.5).toFixed(1))))}
                 className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 cursor-pointer"
                 aria-label="Zoom in"
@@ -794,6 +986,7 @@ const ProductDetail: React.FC<ProductDetailProps> = ({ user }) => {
                 <ZoomIn size={16} />
               </button>
               <button
+                type="button"
                 onClick={() => setZoomOpen(false)}
                 className="p-2 rounded-lg bg-slate-800 hover:bg-red-600 ml-2 cursor-pointer"
                 aria-label="Close zoom preview"
@@ -809,72 +1002,6 @@ const ProductDetail: React.FC<ProductDetailProps> = ({ user }) => {
               style={{ transform: `scale(${zoomScale})`, transformOrigin: 'center center' }}
               className="max-h-[82vh] max-w-full rounded-lg transition-transform duration-200"
             />
-          </div>
-        </div>
-      )}
-
-      {/* Controlled Test / Preview Checkout Modal (explicitly labeled, only when live Razorpay keys are not set) */}
-      {demoModalOrder && (
-        <div
-          className="fixed inset-0 z-[70] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-2xl space-y-5">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
-                  Razorpay Test Preview Mode
-                </p>
-                <h3 className="text-lg font-bold text-slate-900 dark:text-white mt-0.5">
-                  Complete Test Checkout
-                </h3>
-              </div>
-              <button
-                onClick={() => setDemoModalOrder(null)}
-                className="p-1.5 text-slate-400 hover:text-slate-600 cursor-pointer"
-                aria-label="Close modal"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5 text-sm">
-              <div className="flex justify-between">
-                <span className="text-slate-500">Product</span>
-                <span className="font-semibold text-slate-900 dark:text-white text-right">{demoModalOrder.productTitle}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Order ID</span>
-                <span className="font-mono text-xs text-slate-700 dark:text-slate-300">{demoModalOrder.orderId}</span>
-              </div>
-              <div className="flex justify-between pt-2 border-t border-slate-200 dark:border-slate-800">
-                <span className="font-semibold text-slate-700 dark:text-slate-300">Amount</span>
-                <span className="font-extrabold text-slate-900 dark:text-white tabular-nums">₹{demoModalOrder.amountInr}</span>
-              </div>
-            </div>
-
-            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              Live Razorpay keys (<code className="font-mono">RAZORPAY_KEY_ID</code> /{' '}
-              <code className="font-mono">RAZORPAY_KEY_SECRET</code>) are not configured on this server yet.
-              Confirming below simulates a verified test order so you can test the complete library &amp; download flow end-to-end.
-            </p>
-
-            <div className="flex gap-3">
-              <button
-                onClick={() => setDemoModalOrder(null)}
-                className="flex-1 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-sm cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleConfirmDemoCheckout}
-                disabled={checkoutBusy}
-                className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm cursor-pointer disabled:opacity-60"
-              >
-                {checkoutBusy ? 'Verifying...' : 'Confirm Test Order'}
-              </button>
-            </div>
           </div>
         </div>
       )}

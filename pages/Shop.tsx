@@ -6,16 +6,19 @@ import { apiClient, getCachedUser } from '../utils/apiClient';
 import { BUILTIN_CATALOG_NOTES } from '../utils/appScriptService';
 import ProductCard from '../components/ProductCard';
 
-const EXAM_FILTERS = ['ALL', ExamType.SSC, ExamType.RAILWAYS, ExamType.BANKING, ExamType.UPSC, ExamType.STATE_PSC];
+const EXAM_FILTERS = ['ALL', ExamType.SSC, ExamType.UPSC, ExamType.BANKING, ExamType.RAILWAYS, ExamType.STATE_PSC, 'Computer Science', 'General'];
 
 const Shop: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialExam = searchParams.get('exam') || 'ALL';
+  const initialQuery = searchParams.get('q') || '';
+  const initialPrice = (searchParams.get('price') === 'free' ? 'free' : searchParams.get('price') === 'paid' ? 'paid' : 'all') as 'all' | 'free' | 'paid';
 
   const [notes, setNotes] = useState<Note[]>(BUILTIN_CATALOG_NOTES);
   const [loading, setLoading] = useState(true);
   const [selectedExam, setSelectedExam] = useState<string>(initialExam);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [priceFilter, setPriceFilter] = useState<'all' | 'free' | 'paid'>(initialPrice);
+  const [searchQuery, setSearchQuery] = useState(initialQuery);
   const [sortBy, setSortBy] = useState<'featured' | 'price_asc' | 'price_desc' | 'newest'>('featured');
 
   const currentUser = getCachedUser();
@@ -23,7 +26,11 @@ const Shop: React.FC = () => {
 
   useEffect(() => {
     const paramExam = searchParams.get('exam');
-    if (paramExam) setSelectedExam(paramExam);
+    const paramQ = searchParams.get('q');
+    const paramPrice = searchParams.get('price');
+    setSelectedExam(paramExam || 'ALL');
+    setPriceFilter(paramPrice === 'free' ? 'free' : paramPrice === 'paid' ? 'paid' : 'all');
+    if (paramQ !== null) setSearchQuery(paramQ);
   }, [searchParams]);
 
   useEffect(() => {
@@ -43,12 +50,18 @@ const Shop: React.FC = () => {
 
   const handleSelectExam = (exam: string) => {
     setSelectedExam(exam);
-    if (exam === 'ALL') {
-      searchParams.delete('exam');
-      setSearchParams(searchParams, { replace: true });
-    } else {
-      setSearchParams({ exam }, { replace: true });
-    }
+    const next = new URLSearchParams(searchParams);
+    if (exam === 'ALL') next.delete('exam');
+    else next.set('exam', exam);
+    setSearchParams(next, { replace: true });
+  };
+
+  const handleSelectPrice = (mode: 'all' | 'free' | 'paid') => {
+    setPriceFilter(mode);
+    const next = new URLSearchParams(searchParams);
+    if (mode === 'all') next.delete('price');
+    else next.set('price', mode);
+    setSearchParams(next, { replace: true });
   };
 
   const filteredNotes = useMemo(() => {
@@ -57,15 +70,19 @@ const Shop: React.FC = () => {
       const examMatch =
         selectedExam === 'ALL' ||
         String(n.examType).toLowerCase() === selectedExam.toLowerCase() ||
+        n.category.toLowerCase().includes(selectedExam.toLowerCase()) ||
         (Array.isArray(n.examSuitability) &&
           n.examSuitability.some((s) => s.toLowerCase().includes(selectedExam.toLowerCase())));
+      const priceMatch =
+        priceFilter === 'all' ||
+        (priceFilter === 'free' ? n.price === 0 : n.price > 0);
       const textMatch =
         !q ||
         n.title.toLowerCase().includes(q) ||
         n.category.toLowerCase().includes(q) ||
         n.description.toLowerCase().includes(q) ||
         String(n.examType).toLowerCase().includes(q);
-      return examMatch && textMatch;
+      return examMatch && priceMatch && textMatch;
     });
 
     if (sortBy === 'price_asc') return [...list].sort((a, b) => a.price - b.price);
@@ -76,13 +93,13 @@ const Shop: React.FC = () => {
       );
     }
     return [...list].sort((a, b) => Number(b.isBestseller) - Number(a.isBestseller));
-  }, [notes, selectedExam, searchQuery, sortBy]);
+  }, [notes, selectedExam, priceFilter, searchQuery, sortBy]);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 w-full">
       {/* Page Header */}
       <div className="mb-8 space-y-2">
-        <p className="text-xs font-bold uppercase tracking-widest text-blue-700 dark:text-blue-400">
+        <p className="text-xs font-bold uppercase tracking-widest text-violet-700 dark:text-violet-400">
           Digital Study Material Catalog
         </p>
         <h1 className="text-2xl sm:text-4xl font-extrabold font-heading text-slate-900 dark:text-white tracking-tight">
@@ -134,24 +151,48 @@ const Shop: React.FC = () => {
           </div>
         </div>
 
-        {/* Exam Category Tabs (horizontally scrollable on narrow mobile) */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-          {EXAM_FILTERS.map((exam) => {
-            const active = selectedExam.toLowerCase() === exam.toLowerCase();
-            return (
+        {/* Exam Category Tabs + Price Filter */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+            {EXAM_FILTERS.map((exam) => {
+              const active = selectedExam.toLowerCase() === exam.toLowerCase();
+              return (
+                <button
+                  key={exam}
+                  onClick={() => handleSelectExam(exam)}
+                  className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
+                    active
+                      ? 'bg-violet-700 text-white shadow-xs'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  {exam === 'ALL' ? 'All Exams' : exam}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {[
+              { id: 'all' as const, label: 'All' },
+              { id: 'free' as const, label: 'Free (₹0)' },
+              { id: 'paid' as const, label: 'Paid' },
+            ].map((pf) => (
               <button
-                key={exam}
-                onClick={() => handleSelectExam(exam)}
-                className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
-                  active
-                    ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                key={pf.id}
+                onClick={() => handleSelectPrice(pf.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  priceFilter === pf.id
+                    ? pf.id === 'free'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-slate-900 dark:bg-violet-600 text-white'
                     : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                 }`}
               >
-                {exam === 'ALL' ? 'All Exams' : exam}
+                {pf.label}
               </button>
-            );
-          })}
+            ))}
+          </div>
         </div>
       </div>
 
@@ -161,13 +202,14 @@ const Shop: React.FC = () => {
           Showing <strong className="text-slate-900 dark:text-white tabular-nums">{filteredNotes.length}</strong>{' '}
           {filteredNotes.length === 1 ? 'study pack' : 'study packs'}
         </span>
-        {(selectedExam !== 'ALL' || searchQuery) && (
+        {(selectedExam !== 'ALL' || priceFilter !== 'all' || searchQuery) && (
           <button
             onClick={() => {
               handleSelectExam('ALL');
+              handleSelectPrice('all');
               setSearchQuery('');
             }}
-            className="text-blue-700 dark:text-blue-400 font-semibold hover:underline cursor-pointer"
+            className="text-violet-700 dark:text-violet-400 font-semibold hover:underline cursor-pointer"
           >
             Reset filters
           </button>

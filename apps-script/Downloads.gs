@@ -39,16 +39,34 @@ function nbHandleGetMyDownloads(token) {
 }
 
 function nbHandleDownloadProduct(token, payload) {
-  var userRow = nbRequireAuth(token);
-  var email = String(userRow.email).toLowerCase();
+  var userRow = token ? nbAuthenticateRequest(token) : null;
+  var downloadToken = nbSanitizeString(payload.downloadToken || '', 600);
   var productId = nbResolveProductAlias(nbSanitizeString(payload.productId || '', 120));
   if (!productId) throw new Error('Product ID is required.');
+
+  var email = '';
+  var userId = '';
+  var isAdmin = false;
+
+  if (userRow) {
+    email = String(userRow.email).toLowerCase();
+    userId = String(userRow.user_id || '');
+    isAdmin = nbIsAdminEmail(email) || String(userRow.role) === 'admin';
+  } else if (downloadToken) {
+    var dlPayload = nbVerifySignedToken(downloadToken);
+    if (!dlPayload || dlPayload.purpose !== 'guest_download' || nbResolveProductAlias(dlPayload.productId) !== productId) {
+      throw new Error('Download link is invalid or expired. Please sign in to My Library to re-download.');
+    }
+    email = String(dlPayload.email || '').toLowerCase();
+    userId = String(dlPayload.uid || 'GUEST');
+  } else {
+    throw new Error('Authentication or valid download token is required.');
+  }
 
   if (!nbCheckRateLimit('download:' + email + ':' + productId, 10, 300)) {
     throw new Error('Download rate limit reached temporarily. Please try again in a few minutes.');
   }
 
-  var isAdmin = nbIsAdminEmail(email) || String(userRow.role) === 'admin';
   var entitlement = nbFindRow('Entitlements', function(e) {
     return String(e.user_email || '').toLowerCase() === email &&
       String(e.product_id || '') === productId &&
@@ -100,7 +118,7 @@ function nbHandleDownloadProduct(token, payload) {
   nbAppendRow('Downloads', {
     download_id: nbGenerateId('DL'),
     entitlement_id: entitlement ? entitlement.entitlement_id : 'ADMIN_PREVIEW',
-    user_id: userRow.user_id,
+    user_id: userId,
     user_email: email,
     product_id: productId,
     product_title: product.title,

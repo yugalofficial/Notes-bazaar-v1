@@ -17,22 +17,22 @@ const Terms: React.FC = () => {
         'All handwritten study materials, formula sheets, and content on NotesBazaar are protected by copyright laws. You are granted a personal, non-exclusive license to use the purchased material for personal exam preparation only.',
     },
     {
-      title: 'Purchases and Payments',
+      title: 'Purchases, Razorpay Payments & Refund Policy',
       icon: CreditCard,
       content:
-        'All digital purchases are final once file access is unlocked. We use secure Razorpay & PayPal payment gateways supporting UPI, QR, Credit/Debit Cards, Netbanking, and Wallets.',
+        'All paid transactions are processed securely through Razorpay (UPI, Debit/Credit Cards, NetBanking, and Wallets) and verified cryptographically on our server. Because digital PDFs and study packs are delivered immediately upon verification, purchases are non-refundable once downloaded or unlocked—except in verified cases of duplicate payment, failed delivery due to a technical defect, or corrupted files, which are resolved or refunded within 5–7 business days via support.',
     },
     {
-      title: 'Digital Delivery',
+      title: 'Digital Product Delivery Policy',
       icon: Download,
       content:
-        'Digital PDF study packs are unlocked instantaneously in your Student Dashboard and dispatched via email upon verified payment confirmation.',
+        'Verified digital PDF study packs unlock instantly inside your NotesBazaar Student Library and are authorized for secure download immediately after Razorpay payment confirmation (or immediately for ₹0 Free Starter Packs). Each order also generates an order confirmation receipt.',
     },
     {
-      title: 'Prohibited Uses',
+      title: 'Prohibited Uses & License',
       icon: AlertCircle,
       content:
-        'You may not redistribute, resell, or publicly re-upload the purchased PDFs. Unauthorized distribution results in immediate account suspension and legal action.',
+        'You may not redistribute, resell, share download links, or publicly re-upload purchased PDFs. Unauthorized distribution results in immediate access revocation and account suspension.',
     },
   ];
 

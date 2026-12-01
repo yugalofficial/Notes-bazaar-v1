@@ -26,7 +26,7 @@ const Privacy: React.FC = () => {
       title: 'Third-Party Services',
       icon: Globe,
       content:
-        'We use trusted payment processors like Razorpay (UPI, QR, Cards, NetBanking) alongside Google Workspace (Google Sheets & Private Google Drive via Google Apps Script) for order records and protected PDF delivery. These providers operate under strict security compliance.',
+        'We use official Razorpay payment processing (UPI, Cards, NetBanking) alongside Google Firebase (Firebase Authentication, Cloud Firestore, and Firebase Storage) for secure sign-in, order records, and protected digital file delivery. These providers operate under industry-standard encryption and security compliance.',
     },
     {
       title: 'Your Choices',

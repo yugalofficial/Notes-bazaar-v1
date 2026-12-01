@@ -50,13 +50,19 @@ function nbValidateCouponForProduct(couponCode, productId, basePrice) {
   };
 }
 
+function nbComputePlanPrice(basePrice, planId) {
+  var cleanBase = Math.max(0, Math.round(nbToNumber(basePrice, 0)));
+  return String(planId || 'standard') === 'pro_bundle' ? cleanBase + 99 : cleanBase;
+}
+
 function nbHandleValidateCoupon(payload) {
   var productId = nbResolveProductAlias(nbSanitizeString(payload.productId || '', 120));
   var couponCode = nbSanitizeString(payload.couponCode || '', 40);
+  var planId = String(payload.planId || 'standard') === 'pro_bundle' ? 'pro_bundle' : 'standard';
   var product = nbFindRow('Products', function(r) { return String(r.product_id) === productId; });
   if (!product) throw new Error('Product not found.');
 
-  var basePrice = nbToNumber(product.price, 0);
+  var basePrice = nbComputePlanPrice(product.price, planId);
   var res = nbValidateCouponForProduct(couponCode, productId, basePrice);
   return {
     valid: true,
@@ -68,12 +74,28 @@ function nbHandleValidateCoupon(payload) {
 }
 
 function nbHandleCreateOrder(token, payload) {
-  var userRow = nbRequireAuth(token);
+  var userRow = token ? nbAuthenticateRequest(token) : null;
+  var customerEmail = userRow
+    ? String(userRow.email).toLowerCase()
+    : nbSanitizeEmail(payload.customerEmail || payload.email || '');
+  var customerName = userRow
+    ? String(userRow.display_name || userRow.email.split('@')[0])
+    : nbSanitizeString(payload.customerName || payload.name || '', 80);
+
+  if (!customerEmail) {
+    throw new Error('Please enter a valid email address so we can deliver your PDF notes.');
+  }
+  if (!customerName) {
+    customerName = customerEmail.split('@')[0];
+  }
+
   var rawProductId = nbSanitizeString(payload.productId || '', 120);
   var productId = nbResolveProductAlias(rawProductId);
   var couponCode = nbSanitizeString(payload.couponCode || '', 40);
+  var planId = String(payload.planId || 'standard') === 'pro_bundle' ? 'pro_bundle' : 'standard';
+  var tipAmount = Math.max(0, Math.min(5000, Math.round(nbToNumber(payload.tipAmount, 0))));
 
-  if (!nbCheckRateLimit('createOrder:' + userRow.email, 15, 600)) {
+  if (!nbCheckRateLimit('createOrder:' + customerEmail, 15, 600)) {
     throw new Error('Too many checkout requests. Please wait a minute and try again.');
   }
 
@@ -85,35 +107,27 @@ function nbHandleCreateOrder(token, payload) {
     throw new Error('This product is currently unavailable for purchase.');
   }
 
-  // Prevent accidental duplicate purchase if already entitled
-  var existingEnt = nbFindRow('Entitlements', function(e) {
-    return String(e.user_email).toLowerCase() === String(userRow.email).toLowerCase() &&
-      String(e.product_id) === productId &&
-      String(e.status) === 'active';
-  });
-  if (existingEnt) {
-    throw new Error('You already own this study pack. Access it anytime in My Library.');
-  }
-
-  var subtotal = nbToNumber(product.price, 0);
+  var subtotal = nbComputePlanPrice(product.price, planId);
   var couponRes = couponCode
     ? nbValidateCouponForProduct(couponCode, productId, subtotal)
     : { applied: false, discountAmount: 0, code: '' };
 
-  var finalAmount = Math.max(0, Math.round(subtotal - couponRes.discountAmount));
+  var finalAmount = Math.max(0, Math.round(subtotal - couponRes.discountAmount + tipAmount));
   var orderId = nbGenerateId('ORD');
   var now = nbNowIso();
+  var userId = userRow ? String(userRow.user_id) : ('GUEST_' + nbSha256Hex(customerEmail).substring(0, 10).toUpperCase());
+  var fullTitle = planId === 'pro_bundle' ? (String(product.title) + ' (Notes + Practice Pack)') : String(product.title);
 
-  // Free order via 100% coupon
+  // Free order via 100% coupon (with 0 tip)
   if (finalAmount === 0) {
     var freeRzpOrderId = 'order_free_' + orderId;
     nbAppendRow('Orders', {
       order_id: orderId,
       razorpay_order_id: freeRzpOrderId,
-      user_id: userRow.user_id,
-      user_email: userRow.email,
+      user_id: userId,
+      user_email: customerEmail,
       product_id: productId,
-      product_title: product.title,
+      product_title: fullTitle,
       subtotal: subtotal,
       discount_amount: couponRes.discountAmount,
       amount: 0,
@@ -139,10 +153,14 @@ function nbHandleCreateOrder(token, payload) {
       amountPaise: 0,
       subtotalInr: subtotal,
       discountInr: couponRes.discountAmount,
+      tipInr: 0,
+      planId: planId,
       couponCode: couponRes.code || null,
       currency: String(product.currency || 'INR'),
       productId: productId,
-      productTitle: String(product.title),
+      productTitle: fullTitle,
+      customerEmail: customerEmail,
+      customerName: customerName,
       mode: 'free_coupon'
     };
   }
@@ -155,7 +173,10 @@ function nbHandleCreateOrder(token, payload) {
     {
       notesbazaar_order_id: orderId,
       product_id: productId,
-      user_email: userRow.email,
+      plan_id: planId,
+      tip_inr: String(tipAmount),
+      user_email: customerEmail,
+      customer_name: customerName,
       coupon_code: couponRes.code
     }
   );
@@ -163,10 +184,10 @@ function nbHandleCreateOrder(token, payload) {
   nbAppendRow('Orders', {
     order_id: orderId,
     razorpay_order_id: rzpOrder.id,
-    user_id: userRow.user_id,
-    user_email: userRow.email,
+    user_id: userId,
+    user_email: customerEmail,
     product_id: productId,
-    product_title: product.title,
+    product_title: fullTitle,
     subtotal: subtotal,
     discount_amount: couponRes.discountAmount,
     amount: finalAmount,
@@ -184,9 +205,11 @@ function nbHandleCreateOrder(token, payload) {
     updated_at: now
   });
 
-  nbLogAudit(userRow.email, userRow.role || 'user', 'ORDER_CREATED', 'Order', orderId, {
+  nbLogAudit(customerEmail, userRow ? (userRow.role || 'user') : 'guest', 'ORDER_CREATED', 'Order', orderId, {
     razorpayOrderId: rzpOrder.id,
     productId: productId,
+    planId: planId,
+    tipInr: tipAmount,
     amount: finalAmount
   });
 
@@ -199,22 +222,27 @@ function nbHandleCreateOrder(token, payload) {
     amountPaise: rzpOrder.amount,
     subtotalInr: subtotal,
     discountInr: couponRes.discountAmount,
+    tipInr: tipAmount,
+    planId: planId,
     couponCode: couponRes.code || null,
     currency: String(product.currency || 'INR'),
     productId: productId,
-    productTitle: String(product.title)
+    productTitle: fullTitle,
+    customerEmail: customerEmail,
+    customerName: customerName
   };
 }
 
 /**
  * Verifies Razorpay Checkout signature + fetches live payment from Razorpay API
- * + ensures idempotency + grants Entitlement + dispatches confirmation emails.
+ * + ensures idempotency + grants Entitlement + dispatches free email PDF delivery.
  */
 function nbHandleVerifyPayment(token, payload) {
-  var userRow = nbRequireAuth(token);
+  var userRow = token ? nbAuthenticateRequest(token) : null;
   var razorpayOrderId = nbSanitizeString(payload.razorpay_order_id || payload.razorpayOrderId || '', 120);
   var razorpayPaymentId = nbSanitizeString(payload.razorpay_payment_id || payload.razorpayPaymentId || '', 120);
   var razorpaySignature = nbSanitizeString(payload.razorpay_signature || payload.razorpaySignature || '', 200);
+  var guestEmailInput = nbSanitizeEmail(payload.customerEmail || payload.email || '');
 
   if (!razorpayOrderId || !razorpayPaymentId) {
     throw new Error('Missing Razorpay order ID or payment ID.');
@@ -224,19 +252,40 @@ function nbHandleVerifyPayment(token, payload) {
     return String(r.razorpay_order_id) === razorpayOrderId;
   });
   if (!orderRow) throw new Error('Order record not found.');
-  if (String(orderRow.user_email).toLowerCase() !== String(userRow.email).toLowerCase()) {
+
+  var orderEmail = String(orderRow.user_email || '').toLowerCase();
+  if (userRow && orderEmail !== String(userRow.email).toLowerCase()) {
     throw new Error('Order does not belong to the authenticated account.');
   }
+  if (!userRow && guestEmailInput && orderEmail !== guestEmailInput) {
+    throw new Error('Order email mismatch.');
+  }
+
+  var effectiveUser = userRow || {
+    user_id: String(orderRow.user_id || 'GUEST'),
+    email: orderEmail,
+    display_name: orderEmail.split('@')[0]
+  };
 
   // Idempotent return if already paid & fulfilled
   if (String(orderRow.status) === 'paid') {
+    var existingGuestToken = nbCreateSignedToken({
+      purpose: 'guest_download',
+      email: orderEmail,
+      uid: effectiveUser.user_id,
+      productId: String(orderRow.product_id),
+      orderId: String(orderRow.order_id)
+    }, 72 * 60);
     return {
       verified: true,
       idempotent: true,
       orderId: String(orderRow.order_id),
       paymentId: String(orderRow.payment_id || razorpayPaymentId),
       productId: String(orderRow.product_id),
-      amountInr: nbToNumber(orderRow.amount, 0)
+      productTitle: String(orderRow.product_title),
+      amountInr: nbToNumber(orderRow.amount, 0),
+      customerEmail: orderEmail,
+      guestDownloadToken: existingGuestToken
     };
   }
 
@@ -244,7 +293,7 @@ function nbHandleVerifyPayment(token, payload) {
 
   // Free coupon completion
   if (expectedAmountInr === 0 && razorpayOrderId.indexOf('order_free_') === 0) {
-    return nbFinalizePaidOrder(orderRow, userRow, {
+    return nbFinalizePaidOrder(orderRow, effectiveUser, {
       paymentId: razorpayPaymentId,
       signature: 'free_coupon',
       method: '100% Coupon',
@@ -263,9 +312,9 @@ function nbHandleVerifyPayment(token, payload) {
       status: 'failed',
       updated_at: nbNowIso()
     });
-    nbLogAudit(userRow.email, 'user', 'PAYMENT_SIGNATURE_FAILED', 'Order', orderRow.order_id, razorpayPaymentId);
+    nbLogAudit(orderEmail, userRow ? 'user' : 'guest', 'PAYMENT_SIGNATURE_FAILED', 'Order', orderRow.order_id, razorpayPaymentId);
     try {
-      nbSendPaymentFailedEmail(userRow.email, userRow.display_name, orderRow.product_title, orderRow.order_id, 'Signature verification failed');
+      nbSendPaymentFailedEmail(orderEmail, effectiveUser.display_name, orderRow.product_title, orderRow.order_id, 'Signature verification failed');
     } catch (e) {}
     throw new Error('Payment signature verification failed. Please contact support if money was deducted.');
   }
@@ -283,7 +332,7 @@ function nbHandleVerifyPayment(token, payload) {
   if (rzpStatus !== 'captured' && rzpStatus !== 'authorized') {
     if (rzpStatus === 'created') {
       try {
-        nbSendPaymentPendingEmail(userRow.email, userRow.display_name, orderRow.product_title, orderRow.order_id);
+        nbSendPaymentPendingEmail(orderEmail, effectiveUser.display_name, orderRow.product_title, orderRow.order_id);
       } catch (e) {}
     }
     throw new Error('Payment status is "' + rzpStatus + '" and has not been captured yet.');
@@ -293,7 +342,7 @@ function nbHandleVerifyPayment(token, payload) {
   }
 
   var rzpCfg = nbGetRazorpaySettings();
-  return nbFinalizePaidOrder(orderRow, userRow, {
+  return nbFinalizePaidOrder(orderRow, effectiveUser, {
     paymentId: razorpayPaymentId,
     signature: razorpaySignature,
     method: rzpPayment.method ? ('Razorpay (' + String(rzpPayment.method).toUpperCase() + ')') : 'Razorpay',
@@ -316,7 +365,8 @@ function nbFinalizePaidOrder(orderRow, userRow, paymentInfo) {
   var product = nbFindRow('Products', function(r) {
     return String(r.product_id) === String(orderRow.product_id);
   });
-  var hasFile = Boolean(product && String(product.drive_file_id || '').trim());
+  var driveFileId = product ? String(product.drive_file_id || '').trim() : '';
+  var hasFile = Boolean(driveFileId);
 
   // Prevent duplicate Payment row
   var existingPayment = nbFindRow('Payments', function(p) {
@@ -334,7 +384,7 @@ function nbFinalizePaidOrder(orderRow, userRow, paymentInfo) {
       amount_inr: paymentInfo.amountInr,
       currency: paymentInfo.currency || 'INR',
       method: paymentInfo.method || 'Razorpay',
-      status: 'paid',
+      status: 'captured',
       gateway_mode: paymentInfo.gatewayMode || 'live',
       verified_via: paymentInfo.verifiedVia || 'api',
       raw_meta_json: JSON.stringify(paymentInfo.rawMeta || {}),
@@ -346,7 +396,7 @@ function nbFinalizePaidOrder(orderRow, userRow, paymentInfo) {
   // Update Order status
   nbUpdateRowByIndex('Orders', orderRow._rowIndex, {
     status: 'paid',
-    delivery_status: hasFile ? 'delivered' : 'awaiting_pdf',
+    delivery_status: hasFile ? 'delivered' : 'pending',
     payment_id: paymentInfo.paymentId,
     payment_method: paymentInfo.method || 'Razorpay',
     verified_by_server: true,
@@ -375,9 +425,19 @@ function nbFinalizePaidOrder(orderRow, userRow, paymentInfo) {
     product ? nbToNumber(product.download_limit, NB_CONFIG.DEFAULT_DOWNLOAD_LIMIT) : NB_CONFIG.DEFAULT_DOWNLOAD_LIMIT
   );
 
-  // Dispatch Customer Confirmation + Admin Notification Emails
+  // Create signed 72-hour guest download token bound strictly to this buyer & product
+  var guestDownloadToken = nbCreateSignedToken({
+    purpose: 'guest_download',
+    email: String(orderRow.user_email).toLowerCase(),
+    uid: String(orderRow.user_id || 'GUEST'),
+    productId: String(orderRow.product_id),
+    orderId: String(orderRow.order_id)
+  }, 72 * 60);
+
+  // Dispatch Free Customer Confirmation + PDF Delivery Email & Admin Alert
+  var emailResult = { sent: false, deliveryMode: 'library_link' };
   try {
-    nbSendOrderConfirmationEmail({
+    emailResult = nbSendOrderConfirmationEmail({
       toEmail: orderRow.user_email,
       toName: (userRow && userRow.display_name) || orderRow.user_email.split('@')[0],
       orderId: orderRow.order_id,
@@ -386,7 +446,10 @@ function nbFinalizePaidOrder(orderRow, userRow, paymentInfo) {
       productId: orderRow.product_id,
       amountInr: paymentInfo.amountInr,
       purchasedAt: now,
-      pdfReady: hasFile
+      pdfReady: hasFile,
+      driveFileId: driveFileId,
+      fileName: product ? String(product.file_name || '') : '',
+      guestDownloadToken: guestDownloadToken
     });
     nbSendAdminNewOrderEmail({
       orderId: orderRow.order_id,
@@ -403,7 +466,9 @@ function nbFinalizePaidOrder(orderRow, userRow, paymentInfo) {
   nbLogAudit(orderRow.user_email, 'user', 'PAYMENT_VERIFIED', 'Order', orderRow.order_id, {
     paymentId: paymentInfo.paymentId,
     amountInr: paymentInfo.amountInr,
-    entitlementId: entitlement.entitlement_id
+    entitlementId: entitlement.entitlement_id,
+    emailSent: Boolean(emailResult && emailResult.sent),
+    emailDeliveryMode: emailResult && emailResult.deliveryMode
   });
 
   return {
@@ -415,6 +480,10 @@ function nbFinalizePaidOrder(orderRow, userRow, paymentInfo) {
     amountInr: paymentInfo.amountInr,
     paymentMethod: paymentInfo.method,
     entitlementId: String(entitlement.entitlement_id),
-    fileStatus: hasFile ? 'ready' : 'file_pending'
+    fileStatus: hasFile ? 'ready' : 'file_pending',
+    customerEmail: String(orderRow.user_email),
+    emailDispatched: Boolean(emailResult && emailResult.sent),
+    emailDeliveryMode: (emailResult && emailResult.deliveryMode) || 'library_link',
+    guestDownloadToken: guestDownloadToken
   };
 }

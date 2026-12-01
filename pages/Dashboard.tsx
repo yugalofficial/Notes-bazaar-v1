@@ -13,13 +13,13 @@ import {
   FileText,
   RefreshCw,
   Send,
-  ShieldCheck,
   ArrowRight,
   Lock,
 } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import { User, LibraryItem, Order, DownloadRecord, SupportTicket } from '../types';
-import { apiClient, triggerBrowserPdfDownload } from '../utils/apiClient';
+import { apiClient } from '../utils/apiClient';
+import { fetchUserOrdersFirestore } from '../utils/firebaseStore';
 import { getSafePreviewImages } from '../utils/sampleNotesPages';
 
 export type DashboardSection = 'overview' | 'library' | 'orders' | 'downloads' | 'profile' | 'support';
@@ -72,14 +72,24 @@ const Dashboard: React.FC<DashboardProps> = ({ user, initialSection = 'overview'
   const loadDashboardData = async () => {
     setLoading(true);
     try {
-      const [libRes, ordRes, dlRes, tktRes] = await Promise.all([
+      const [libRes, ordRes, fsOrders, dlRes, tktRes] = await Promise.all([
         apiClient.getMyLibrary(),
         apiClient.getMyOrders(),
+        fetchUserOrdersFirestore(user.uid).catch(() => []),
         apiClient.getMyDownloads(),
         apiClient.getMyTickets(),
       ]);
       if (libRes.success && libRes.data?.library) setLibrary(libRes.data.library);
-      if (ordRes.success && ordRes.data?.orders) setOrders(ordRes.data.orders);
+      const serverOrders = ordRes.success && ordRes.data?.orders ? ordRes.data.orders : [];
+      const mergedOrdersMap = new Map<string, Order>();
+      [...serverOrders, ...fsOrders].forEach((o) => {
+        if (o?.id && !mergedOrdersMap.has(o.id)) mergedOrdersMap.set(o.id, o);
+      });
+      setOrders(
+        Array.from(mergedOrdersMap.values()).sort(
+          (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+        )
+      );
       if (dlRes.success && dlRes.data?.downloads) setDownloads(dlRes.data.downloads);
       if (tktRes.success && tktRes.data?.tickets) setTickets(tktRes.data.tickets);
     } finally {
@@ -100,14 +110,13 @@ const Dashboard: React.FC<DashboardProps> = ({ user, initialSection = 'overview'
   const handleDownloadPdf = async (productId: string) => {
     setDownloadingId(productId);
     setBanner(null);
-    const res = await apiClient.downloadProduct(productId);
+    const res = await apiClient.downloadAuthorizedFile(productId);
     setDownloadingId(null);
 
-    if (res.success && res.data?.authorized) {
-      triggerBrowserPdfDownload(res.data);
+    if (res.success) {
       setBanner({
         type: 'success',
-        text: `Download authorized! Remaining downloads for this pack: ${res.data.remainingDownloads}.`,
+        text: res.message || 'Study pack PDF download started.',
       });
       await loadDashboardData();
     } else {
@@ -233,14 +242,6 @@ const Dashboard: React.FC<DashboardProps> = ({ user, initialSection = 'overview'
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">{user.email}</p>
         </div>
         <div className="flex items-center gap-2.5">
-          {user.role === 'admin' && (
-            <Link
-              to="/admin"
-              className="px-4 py-2.5 rounded-xl bg-[#0B1F3A] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5"
-            >
-              <ShieldCheck size={15} /> Admin Console
-            </Link>
-          )}
           <Link
             to="/shop"
             className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5"

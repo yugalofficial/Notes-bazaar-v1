@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, Suspense, lazy, Component, ErrorInf
 import { HashRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
+import CartDrawer from './components/CartDrawer';
 import PurchaseToast from './components/PurchaseToast';
 import { CampaignCountdownBanner, WhatsAppSupportButton } from './components/CampaignSupport';
 import { PWAInstallBanner, OfflineIndicator } from './components/PWAInstallPrompt';
@@ -10,7 +11,10 @@ import Home from './pages/Home';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import { User } from './types';
-import { apiClient, AUTH_CHANGE_EVENT, getCachedUser } from './utils/apiClient';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from './utils/firebase';
+import { syncFirebaseUserProfile } from './utils/firebaseStore';
+import { apiClient, AUTH_CHANGE_EVENT, getCachedUser, setCachedUser } from './utils/apiClient';
 import { applySeoMetadata, getRouteSeo } from './utils/seo';
 import { motion, useScroll, useSpring, AnimatePresence } from 'motion/react';
 import { ArrowUp } from 'lucide-react';
@@ -18,6 +22,7 @@ import { ArrowUp } from 'lucide-react';
 // Code-split secondary & portal routes for fast initial load
 const Shop = lazy(() => import('./pages/Shop'));
 const ProductDetail = lazy(() => import('./pages/ProductDetail'));
+const Checkout = lazy(() => import('./pages/Checkout'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
 const AdminLogin = lazy(() => import('./pages/AdminLogin'));
@@ -107,7 +112,7 @@ const ScrollProgressAndTopBtn: React.FC = () => {
     <>
       <motion.div
         style={{ scaleX }}
-        className="fixed top-0 left-0 right-0 h-[3px] bg-gradient-to-r from-blue-600 via-teal-500 to-emerald-500 origin-left z-[60] pointer-events-none"
+        className="fixed top-0 left-0 right-0 h-[3px] bg-gradient-to-r from-violet-700 via-indigo-600 to-emerald-500 origin-left z-[60] pointer-events-none"
       />
       <AnimatePresence>
         {showTop && (
@@ -150,26 +155,38 @@ const App: React.FC = () => {
 
     window.addEventListener(AUTH_CHANGE_EVENT, handleAuthEvent);
 
-    const verifySession = async () => {
-      try {
-        const verifiedUser = await apiClient.getCurrentSession();
-        if (mountedRef.current) {
-          setUser(verifiedUser);
+    const unsubscribeFirebase = onAuthStateChanged(auth, async (fbUser) => {
+      if (!mountedRef.current) return;
+      if (fbUser) {
+        try {
+          const synced = await syncFirebaseUserProfile(fbUser);
+          if (mountedRef.current) {
+            setUser(synced);
+            setCachedUser(synced);
+            setAuthChecking(false);
+          }
+        } catch {
+          if (mountedRef.current) setAuthChecking(false);
         }
-      } catch {
-        // Keep cached user only if offline
-      } finally {
-        if (mountedRef.current) {
-          setAuthChecking(false);
+      } else {
+        // Check legacy backend session token when no Firebase user is active
+        try {
+          const verifiedUser = await apiClient.getCurrentSession();
+          if (mountedRef.current) {
+            setUser(verifiedUser);
+          }
+        } catch {
+          // Keep offline cache if network unavailable
+        } finally {
+          if (mountedRef.current) setAuthChecking(false);
         }
       }
-    };
-
-    verifySession();
+    });
 
     return () => {
       mountedRef.current = false;
       window.removeEventListener(AUTH_CHANGE_EVENT, handleAuthEvent);
+      unsubscribeFirebase();
     };
   }, []);
 
@@ -195,6 +212,7 @@ const App: React.FC = () => {
                 <Route path="/shop" element={<Shop />} />
                 <Route path="/membership" element={<Membership />} />
                 <Route path="/product/:id" element={<ProductDetail user={user} />} />
+                <Route path="/checkout" element={<Checkout user={user} />} />
                 <Route path="/thank-you" element={<ThankYou />} />
                 <Route path="/about" element={<About />} />
                 <Route path="/contact" element={<Contact />} />
@@ -230,6 +248,7 @@ const App: React.FC = () => {
               </Routes>
             </Suspense>
           </main>
+          <CartDrawer />
           <PurchaseToast />
           <WhatsAppSupportButton />
           <PWAInstallBanner />

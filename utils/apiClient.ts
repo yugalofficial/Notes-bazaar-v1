@@ -23,6 +23,12 @@ import {
   User,
 } from '../types';
 import { BUILTIN_CATALOG_NOTES, getBuiltinNoteById } from './appScriptService';
+import {
+  fetchProductByIdFirestore,
+  fetchProductReviewsFirestore,
+  fetchPublishedProductsFirestore,
+  getFirebaseIdToken,
+} from './firebaseStore';
 
 const SESSION_TOKEN_KEY = 'nb_session_token_v2';
 const SESSION_USER_KEY = 'notesbazaar_active_user';
@@ -192,12 +198,18 @@ export async function apiRequest<T = any>(
   const timer = setTimeout(() => controller.abort(), options?.timeoutMs || 25000);
 
   try {
+    const firebaseIdToken = options?.skipAuth || isAppsScript ? '' : await getFirebaseIdToken();
+    const headers: Record<string, string> = {
+      // text/plain prevents CORS preflight failure on Google Apps Script Web Apps
+      'Content-Type': isAppsScript ? 'text/plain;charset=utf-8' : 'application/json',
+    };
+    if (firebaseIdToken) {
+      headers['Authorization'] = `Bearer ${firebaseIdToken}`;
+    }
+
     const response = await fetch(url, {
       method: 'POST',
-      headers: {
-        // text/plain prevents CORS preflight failure on Google Apps Script Web Apps
-        'Content-Type': isAppsScript ? 'text/plain;charset=utf-8' : 'application/json',
-      },
+      headers,
       body: JSON.stringify({
         action,
         token,
@@ -311,27 +323,152 @@ export const apiClient = {
   },
 
   async getProducts(includeDisabled = false): Promise<Note[]> {
+    // 1. Live Cloud Firestore catalog first (when seeded by Admin)
+    if (!includeDisabled) {
+      const firestoreProducts = await fetchPublishedProductsFirestore();
+      if (firestoreProducts.length > 0) {
+        return firestoreProducts;
+      }
+    }
+    // 2. Express / Apps Script backend catalog
     const res = await apiRequest<{ products: any[] }>('getProducts', { includeDisabled }, { skipAuth: true });
     if (res.success && Array.isArray(res.data?.products) && res.data.products.length > 0) {
       return res.data.products.map(normalizeNote);
     }
+    // 3. Built-in 10-product launch catalog fallback
     return BUILTIN_CATALOG_NOTES;
   },
 
   async getProduct(productId: string): Promise<{ product: Note | null; reviews: Review[] }> {
+    const [fsProduct, fsReviews] = await Promise.all([
+      fetchProductByIdFirestore(productId).catch(() => null),
+      fetchProductReviewsFirestore(productId).catch(() => []),
+    ]);
     const res = await apiRequest<{ product: any; reviews: Review[] }>(
       'getProduct',
       { productId },
       { skipAuth: true }
     );
-    if (res.success && res.data?.product) {
-      return {
-        product: normalizeNote(res.data.product),
-        reviews: Array.isArray(res.data.reviews) ? res.data.reviews : [],
-      };
+    const serverProduct = res.success && res.data?.product ? normalizeNote(res.data.product) : null;
+    const serverReviews = res.success && Array.isArray(res.data?.reviews) ? res.data.reviews : [];
+
+    const mergedProduct = fsProduct
+      ? {
+          ...fsProduct,
+          fileStatus: fsProduct.fileStatus === 'ready' || serverProduct?.fileStatus === 'ready' ? ('ready' as const) : ('file_pending' as const),
+          fileSizeLabel:
+            fsProduct.fileSizeLabel && fsProduct.fileSizeLabel !== 'Ready · PDF'
+              ? fsProduct.fileSizeLabel
+              : serverProduct?.fileSizeLabel || fsProduct.fileSizeLabel,
+        }
+      : serverProduct || getBuiltinNoteById(productId) || null;
+
+    const mergedReviews = fsReviews.length > 0 ? fsReviews : serverReviews;
+    return { product: mergedProduct, reviews: mergedReviews };
+  },
+
+  async downloadFreeSample(productId: string, suggestedFileName?: string): Promise<{ success: boolean; message: string }> {
+    try {
+      const resp = await fetch(`/api/samples/${encodeURIComponent(productId)}`);
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        return { success: false, message: err?.message || 'Sample preview PDF is not available yet.' };
+      }
+      const blob = await resp.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objectUrl;
+      a.download = suggestedFileName || `${productId}_Free_Sample.pdf`;
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 15000);
+      return { success: true, message: '2-page free sample PDF downloaded.' };
+    } catch {
+      return { success: false, message: 'Unable to download sample PDF right now.' };
     }
-    const fallback = getBuiltinNoteById(productId) || null;
-    return { product: fallback, reviews: [] };
+  },
+
+  async downloadAuthorizedFile(
+    productId: string,
+    downloadToken?: string,
+    suggestedFileName?: string
+  ): Promise<{ success: boolean; message: string }> {
+    try {
+      const fbToken = await getFirebaseIdToken();
+      const sessionToken = getAuthToken();
+      const qs = new URLSearchParams();
+      if (downloadToken) qs.set('dlToken', downloadToken);
+      const headers: Record<string, string> = {};
+      if (fbToken) headers['Authorization'] = `Bearer ${fbToken}`;
+      else if (sessionToken) headers['X-Session-Token'] = sessionToken;
+
+      const resp = await fetch(`/api/downloads/${encodeURIComponent(productId)}${qs.toString() ? `?${qs.toString()}` : ''}`, {
+        headers,
+      });
+      if (resp.ok) {
+        const blob = await resp.blob();
+        const cd = resp.headers.get('content-disposition') || '';
+        const match = cd.match(/filename="?([^"]+)"?/i);
+        const fileName = match?.[1] || suggestedFileName || `${productId}.pdf`;
+        const objectUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = objectUrl;
+        a.download = fileName;
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 15000);
+        return { success: true, message: 'Study pack downloaded securely.' };
+      }
+      // Fallback to unified /api/gas downloadProduct endpoint
+      const legacy = await this.downloadProduct(productId, downloadToken);
+      if (legacy.success && legacy.data) {
+        triggerBrowserPdfDownload(legacy.data);
+        return { success: true, message: 'Study pack downloaded securely.' };
+      }
+      const errJson = await resp.json().catch(() => ({}));
+      return { success: false, message: errJson?.message || legacy.message || 'Download authorization failed.' };
+    } catch (err: any) {
+      return { success: false, message: err?.message || 'Unable to download file right now.' };
+    }
+  },
+
+  async syncProductToServer(product: Partial<Note> & { id: string; title: string }): Promise<boolean> {
+    try {
+      const fbToken = await getFirebaseIdToken();
+      const sessionToken = getAuthToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (fbToken) headers['Authorization'] = `Bearer ${fbToken}`;
+      if (sessionToken) headers['X-Session-Token'] = sessionToken;
+      const resp = await fetch('/api/admin/sync-product', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(product),
+      });
+      return resp.ok;
+    } catch {
+      return false;
+    }
+  },
+
+  async deleteProductOnServer(productId: string): Promise<boolean> {
+    try {
+      const fbToken = await getFirebaseIdToken();
+      const sessionToken = getAuthToken();
+      const headers: Record<string, string> = {};
+      if (fbToken) headers['Authorization'] = `Bearer ${fbToken}`;
+      if (sessionToken) headers['X-Session-Token'] = sessionToken;
+      const resp = await fetch(`/api/admin/product/${encodeURIComponent(productId)}`, {
+        method: 'DELETE',
+        headers,
+      });
+      return resp.ok;
+    } catch {
+      return false;
+    }
   },
 
   async getPublicSettings(): Promise<SiteSettings> {
@@ -436,17 +573,24 @@ export const apiClient = {
     return res;
   },
 
-  async validateCoupon(productId: string, couponCode: string) {
+  async validateCoupon(productId: string, couponCode: string, planId?: 'standard' | 'pro_bundle') {
     return apiRequest<{
       valid: boolean;
       code: string;
       basePrice: number;
       discountAmount: number;
       finalAmount: number;
-    }>('validateCoupon', { productId, couponCode }, { skipAuth: true });
+    }>('validateCoupon', { productId, couponCode, planId }, { skipAuth: true });
   },
 
-  async createOrder(params: { productId: string; couponCode?: string }) {
+  async createOrder(params: {
+    productId: string;
+    couponCode?: string;
+    planId?: 'standard' | 'pro_bundle';
+    tipAmount?: number;
+    customerName?: string;
+    customerEmail?: string;
+  }) {
     return apiRequest<{
       orderId: string;
       razorpayOrderId: string;
@@ -457,10 +601,14 @@ export const apiClient = {
       amountPaise: number;
       subtotalInr: number;
       discountInr: number;
+      tipInr?: number;
+      planId?: 'standard' | 'pro_bundle';
       couponCode: string | null;
       currency: string;
       productId: string;
       productTitle: string;
+      customerEmail?: string;
+      customerName?: string;
     }>('createOrder', params);
   },
 
@@ -468,6 +616,7 @@ export const apiClient = {
     razorpay_order_id: string;
     razorpay_payment_id: string;
     razorpay_signature?: string;
+    customerEmail?: string;
   }) {
     const res = await apiRequest<{
       verified: boolean;
@@ -479,9 +628,13 @@ export const apiClient = {
       amountInr: number;
       paymentMethod?: string;
       fileStatus?: 'ready' | 'file_pending';
+      customerEmail?: string;
+      emailDispatched?: boolean;
+      emailDeliveryMode?: string;
+      guestDownloadToken?: string;
     }>('verifyPayment', params);
-    if (res.success) {
-      // Refresh user session so purchasedNotes immediately updates
+    if (res.success && getAuthToken()) {
+      // Refresh user session so purchasedNotes immediately updates for signed-in buyers
       await this.getCurrentSession();
     }
     return res;
@@ -489,7 +642,7 @@ export const apiClient = {
 
   async reconcilePayment(params: { orderId?: string; razorpayOrderId?: string }) {
     const res = await apiRequest('reconcilePayment', params);
-    if (res.success) {
+    if (res.success && getAuthToken()) {
       await this.getCurrentSession();
     }
     return res;
@@ -523,7 +676,7 @@ export const apiClient = {
     return apiRequest<{ tickets: SupportTicket[] }>('getMyTickets', {});
   },
 
-  async downloadProduct(productId: string) {
+  async downloadProduct(productId: string, downloadToken?: string) {
     return apiRequest<{
       authorized: boolean;
       deliveryMethod: 'base64' | 'drive_authorized_link' | 'direct_url';
@@ -534,7 +687,7 @@ export const apiClient = {
       downloadUrl?: string;
       remainingDownloads: number;
       downloadedAt: string;
-    }>('downloadProduct', { productId }, { timeoutMs: 45000 });
+    }>('downloadProduct', { productId, downloadToken }, { timeoutMs: 45000 });
   },
 
   async createSupportTicket(params: {

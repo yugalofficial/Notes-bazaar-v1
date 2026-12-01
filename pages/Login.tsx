@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { Mail, Lock, ArrowRight, AlertCircle, CheckCircle2, KeyRound, Loader2 } from 'lucide-react';
-import { apiClient } from '../utils/apiClient';
+import { apiClient, setCachedUser } from '../utils/apiClient';
+import { signInWithGoogleFirebase } from '../utils/firebaseStore';
 import { NotesBazaarLogo } from '../components/NotesBazaarLogo';
 
 const Login: React.FC = () => {
@@ -33,6 +34,28 @@ const Login: React.FC = () => {
     }
   }, [searchParams]);
 
+  const handleGoogleSignIn = async () => {
+    setError('');
+    setSuccess('');
+    setLoading(true);
+    try {
+      const { user } = await signInWithGoogleFirebase();
+      setCachedUser(user);
+      navigate(redirectTo, { replace: true });
+    } catch (err: any) {
+      const code = err?.code || '';
+      if (code === 'auth/popup-closed-by-user') {
+        setError('Google sign-in popup was closed before completing.');
+      } else if (code === 'auth/unauthorized-domain') {
+        setError('This domain is not authorized yet in Firebase Authentication settings. Add your domain in Firebase Console -> Authentication -> Settings -> Authorized domains.');
+      } else {
+        setError(err?.message || 'Unable to sign in with Google right now.');
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -42,7 +65,7 @@ const Login: React.FC = () => {
     setLoading(false);
 
     if (res.success && res.data?.user) {
-      navigate(res.data.user.role === 'admin' ? '/admin' : redirectTo, { replace: true });
+      navigate(redirectTo, { replace: true });
     } else {
       setError(res.message || 'Invalid email or password.');
     }
@@ -127,6 +150,30 @@ const Login: React.FC = () => {
         )}
 
         {mode === 'login' && (
+          <div className="space-y-4">
+            <button
+              type="button"
+              onClick={handleGoogleSignIn}
+              disabled={loading}
+              className="w-full py-3 px-4 rounded-xl bg-white dark:bg-slate-950 border-2 border-slate-200 dark:border-slate-700 hover:border-violet-600 dark:hover:border-violet-500 text-slate-900 dark:text-white font-bold text-sm flex items-center justify-center gap-3 transition-all shadow-xs disabled:opacity-60 cursor-pointer"
+            >
+              <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#4285F4" d="M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z" />
+                <path fill="#34A853" d="M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z" />
+                <path fill="#FBBC05" d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 000 10.76l3.98-3.09z" />
+                <path fill="#EA4335" d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z" />
+              </svg>
+              <span>Continue with Google</span>
+            </button>
+
+            <div className="relative flex items-center justify-center">
+              <div className="border-t border-slate-200 dark:border-slate-800 w-full" />
+              <span className="bg-white dark:bg-slate-900 px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400 whitespace-nowrap">
+                Or sign in with email
+              </span>
+              <div className="border-t border-slate-200 dark:border-slate-800 w-full" />
+            </div>
+
           <form onSubmit={handleLogin} className="space-y-4">
             <div className="space-y-1.5">
               <label className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
@@ -186,6 +233,7 @@ const Login: React.FC = () => {
               {loading ? 'Signing in...' : 'Sign In'}
             </button>
           </form>
+          </div>
         )}
 
         {mode === 'forgot' && (
@@ -282,16 +330,13 @@ const Login: React.FC = () => {
           </form>
         )}
 
-        <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+        <div className="pt-4 border-t border-slate-100 dark:border-slate-800 text-center text-xs text-slate-500 dark:text-slate-400">
           <span>
             New to NotesBazaar?{' '}
             <Link to="/register" className="font-bold text-blue-700 dark:text-blue-400 hover:underline">
-              Create account
+              Create free account
             </Link>
           </span>
-          <Link to="/admin-login" className="font-semibold hover:text-slate-900 dark:hover:text-white transition-colors">
-            Admin Portal →
-          </Link>
         </div>
       </div>
     </div>

@@ -34,7 +34,7 @@ function githubPagesCompatPlugin(): Plugin {
     (function () {
       var l = window.location;
       var segments = l.pathname.split('/').filter(Boolean);
-      var appRoutes = ['shop', 'product', 'membership', 'about', 'contact', 'privacy', 'terms', 'login', 'register', 'dashboard', 'admin', 'admin-login', 'thank-you'];
+      var appRoutes = ['shop', 'product', 'checkout', 'membership', 'about', 'contact', 'privacy', 'terms', 'login', 'register', 'dashboard', 'admin', 'admin-login', 'thank-you'];
       var firstIsRoute = segments.length > 0 && appRoutes.indexOf(segments[0].toLowerCase()) !== -1;
       var isGhPagesProject = l.hostname.endsWith('.github.io') && segments.length >= 1 && !firstIsRoute;
       var basePath = isGhPagesProject ? '/' + segments[0] + '/' : '/';
@@ -80,6 +80,7 @@ export default defineConfig(({ command, mode }) => {
         output: {
           manualChunks: {
             'react-vendor': ['react', 'react-dom', 'react-router-dom'],
+            'firebase-vendor': ['firebase/app', 'firebase/auth', 'firebase/firestore', 'firebase/storage'],
             'motion-icons': ['motion', 'lucide-react'],
             'charts-pdf': ['recharts', 'jspdf', 'html2canvas'],
           },
@@ -127,6 +128,7 @@ export default defineConfig(({ command, mode }) => {
           ],
         },
         workbox: {
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           globIgnores: ['**/404.html'],
           navigateFallback: 'index.html',
@@ -135,6 +137,20 @@ export default defineConfig(({ command, mode }) => {
           clientsClaim: true,
           skipWaiting: true,
           runtimeCaching: [
+            {
+              urlPattern: /^https:\/\/firestore\.googleapis\.com\/.*/i,
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'notesbazaar-firestore-cache',
+                expiration: {
+                  maxEntries: 80,
+                  maxAgeSeconds: 60 * 60 * 6,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/(script\.google\.com|script\.googleusercontent\.com)\/.*/i,
               handler: 'StaleWhileRevalidate',

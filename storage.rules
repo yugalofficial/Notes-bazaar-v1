@@ -1,0 +1,42 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Global default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isVerifiedAdmin() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'yugalofficial63@gmail.com';
+    }
+
+    // Public cover images & preview thumbnails (max 5 MB, images only)
+    match /covers/{productId}/{fileName} {
+      allow read: if true;
+      allow write: if isVerifiedAdmin()
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(png|jpeg|webp|svg\\+xml)');
+    }
+
+    // Public free sample preview PDFs (max 10 MB, PDF only)
+    match /samples/{productId}/{fileName} {
+      allow read: if true;
+      allow write: if isVerifiedAdmin()
+        && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.contentType == 'application/pdf';
+    }
+
+    // Private paid digital products (NEVER publicly readable — served via verified entitlements / signed URLs only)
+    match /products/{productId}/{fileName} {
+      allow read: if isVerifiedAdmin();
+      allow write: if isVerifiedAdmin()
+        && request.resource.size <= 50 * 1024 * 1024
+        && request.resource.contentType.matches(
+          'application/(pdf|zip|x-zip-compressed|msword|vnd\\.openxmlformats-officedocument\\.(wordprocessingml\\.document|presentationml\\.presentation)|vnd\\.ms-powerpoint)'
+        );
+    }
+  }
+}
