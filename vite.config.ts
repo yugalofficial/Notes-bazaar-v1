@@ -138,20 +138,6 @@ export default defineConfig(({ command, mode }) => {
           skipWaiting: true,
           runtimeCaching: [
             {
-              urlPattern: /^https:\/\/firestore\.googleapis\.com\/.*/i,
-              handler: 'StaleWhileRevalidate',
-              options: {
-                cacheName: 'notesbazaar-firestore-cache',
-                expiration: {
-                  maxEntries: 80,
-                  maxAgeSeconds: 60 * 60 * 6,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
               urlPattern: /^https:\/\/(script\.google\.com|script\.googleusercontent\.com)\/.*/i,
               handler: 'StaleWhileRevalidate',
               options: {
@@ -196,7 +182,7 @@ export default defineConfig(({ command, mode }) => {
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: false,
           type: 'module',
         },
       }),

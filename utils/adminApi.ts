@@ -233,7 +233,8 @@ export const adminApi = {
     try {
       const resp = await fetch('/api/cms/published');
       const parsed = await resp.json();
-      return parsed?.success ? parsed.data : null;
+      if (!parsed?.success || !parsed?.data) return null;
+      return parsed.data.content || parsed.data;
     } catch {
       return null;
     }

@@ -69,8 +69,8 @@ export const SettingsHealthModule: React.FC<SettingsHealthModuleProps> = ({
 
   const isCriticalChange =
     Boolean(form.maintenance_mode) !== Boolean(settings.maintenance_mode) ||
-    Boolean(form.guest_checkout_enabled) !== Boolean(settings.guest_checkout_enabled) ||
-    Number(form.max_upload_mb || 50) !== Number(settings.max_upload_mb || 50);
+    Boolean(form.allow_guest_checkout) !== Boolean(settings.allow_guest_checkout) ||
+    Number(form.max_upload_size_mb || 50) !== Number(settings.max_upload_size_mb || 50);
 
   const commitSettings = async () => {
     setSaving(true);
@@ -116,11 +116,11 @@ export const SettingsHealthModule: React.FC<SettingsHealthModuleProps> = ({
           <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
             <h3 className="text-sm font-semibold">Business & Invoice Profile</h3>
             <div>
-              <label className="block font-medium mb-1">Brand / Store Name</label>
+              <label className="block font-medium mb-1">Brand Tagline</label>
               <input
                 type="text"
-                value={form.site_name || 'NotesBazaar'}
-                onChange={(e) => setForm({ ...form, site_name: e.target.value })}
+                value={form.brand_tagline || 'Your Success Partner'}
+                onChange={(e) => setForm({ ...form, brand_tagline: e.target.value })}
                 className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5"
               />
             </div>
@@ -148,8 +148,8 @@ export const SettingsHealthModule: React.FC<SettingsHealthModuleProps> = ({
                 <label className="block font-medium mb-1">GSTIN (optional)</label>
                 <input
                   type="text"
-                  value={form.gstin || ''}
-                  onChange={(e) => setForm({ ...form, gstin: e.target.value })}
+                  value={form.tax_gst_number || ''}
+                  onChange={(e) => setForm({ ...form, tax_gst_number: e.target.value })}
                   placeholder="Optional"
                   className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 font-mono"
                 />
@@ -169,8 +169,8 @@ export const SettingsHealthModule: React.FC<SettingsHealthModuleProps> = ({
                 <label className="block font-medium mb-1">Support WhatsApp</label>
                 <input
                   type="text"
-                  value={form.support_whatsapp || ''}
-                  onChange={(e) => setForm({ ...form, support_whatsapp: e.target.value })}
+                  value={form.whatsapp_number || ''}
+                  onChange={(e) => setForm({ ...form, whatsapp_number: e.target.value })}
                   className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5"
                 />
               </div>
@@ -179,8 +179,8 @@ export const SettingsHealthModule: React.FC<SettingsHealthModuleProps> = ({
               <label className="block font-medium mb-1">Business Address</label>
               <input
                 type="text"
-                value={form.business_address || ''}
-                onChange={(e) => setForm({ ...form, business_address: e.target.value })}
+                value={form.office_address || ''}
+                onChange={(e) => setForm({ ...form, office_address: e.target.value })}
                 placeholder="City, State, India"
                 className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5"
               />
@@ -197,8 +197,8 @@ export const SettingsHealthModule: React.FC<SettingsHealthModuleProps> = ({
                   type="number"
                   min={1}
                   max={100}
-                  value={form.default_download_limit ?? 5}
-                  onChange={(e) => setForm({ ...form, default_download_limit: Number(e.target.value) })}
+                  value={form.download_limit_default ?? 5}
+                  onChange={(e) => setForm({ ...form, download_limit_default: Number(e.target.value) })}
                   className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 tabular-nums"
                 />
               </div>
@@ -208,8 +208,8 @@ export const SettingsHealthModule: React.FC<SettingsHealthModuleProps> = ({
                   type="number"
                   min={5}
                   max={100}
-                  value={form.max_upload_mb ?? 50}
-                  onChange={(e) => setForm({ ...form, max_upload_mb: Number(e.target.value) })}
+                  value={form.max_upload_size_mb ?? 50}
+                  onChange={(e) => setForm({ ...form, max_upload_size_mb: Number(e.target.value) })}
                   className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 tabular-nums"
                 />
               </div>
@@ -219,8 +219,8 @@ export const SettingsHealthModule: React.FC<SettingsHealthModuleProps> = ({
               <label className="block font-medium mb-1">Default SEO Title</label>
               <input
                 type="text"
-                value={form.default_seo_title || ''}
-                onChange={(e) => setForm({ ...form, default_seo_title: e.target.value })}
+                value={form.seo_default_title || ''}
+                onChange={(e) => setForm({ ...form, seo_default_title: e.target.value })}
                 className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5"
               />
             </div>
@@ -228,8 +228,8 @@ export const SettingsHealthModule: React.FC<SettingsHealthModuleProps> = ({
               <label className="block font-medium mb-1">Default SEO Meta Description</label>
               <textarea
                 rows={2}
-                value={form.default_seo_description || ''}
-                onChange={(e) => setForm({ ...form, default_seo_description: e.target.value })}
+                value={form.seo_default_description || ''}
+                onChange={(e) => setForm({ ...form, seo_default_description: e.target.value })}
                 className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5"
               />
             </div>
@@ -239,8 +239,8 @@ export const SettingsHealthModule: React.FC<SettingsHealthModuleProps> = ({
                 <span>Allow Guest Checkout (Email + Instant Verified Receipt)</span>
                 <input
                   type="checkbox"
-                  checked={form.guest_checkout_enabled !== false}
-                  onChange={(e) => setForm({ ...form, guest_checkout_enabled: e.target.checked })}
+                  checked={form.allow_guest_checkout !== false}
+                  onChange={(e) => setForm({ ...form, allow_guest_checkout: e.target.checked })}
                 />
               </label>
               <label className="flex items-center justify-between cursor-pointer">
@@ -255,8 +255,8 @@ export const SettingsHealthModule: React.FC<SettingsHealthModuleProps> = ({
                 <span>Notify Admin on Failed Payment / Webhook Error</span>
                 <input
                   type="checkbox"
-                  checked={form.notify_on_failed_payment !== false}
-                  onChange={(e) => setForm({ ...form, notify_on_failed_payment: e.target.checked })}
+                  checked={form.notify_on_payment_fail !== false}
+                  onChange={(e) => setForm({ ...form, notify_on_payment_fail: e.target.checked })}
                 />
               </label>
             </div>
@@ -354,27 +354,27 @@ export const SettingsHealthModule: React.FC<SettingsHealthModuleProps> = ({
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <KpiCard
           label="Express Backend API"
-          value={health?.server.online ? 'ONLINE' : loadingHealth ? '...' : 'OFFLINE'}
-          sublabel={health ? `Node ${health.server.nodeVersion} · Uptime ${Math.round(health.server.uptimeSec / 60)}m` : ''}
-          tone={health?.server.online ? 'positive' : 'danger'}
+          value={health?.apiStatus === 'online' ? 'ONLINE' : loadingHealth ? '...' : 'OFFLINE'}
+          sublabel={health ? `Node ${health.nodeVersion || '22'} · Uptime ${Math.round((health.uptimeSec || 0) / 60)}m` : ''}
+          tone={health?.apiStatus === 'online' ? 'positive' : 'danger'}
         />
         <KpiCard
           label="Cloud Firestore Live Ping"
           value={firestoreCheck?.connected ? 'CONNECTED' : loadingHealth ? '...' : 'UNREACHABLE'}
-          sublabel={firestoreCheck ? `${firestoreCheck.latencyMs}ms · ${health?.firebase.projectId || 'Configured'}` : ''}
+          sublabel={firestoreCheck ? `${firestoreCheck.latencyMs}ms · ${health?.firebaseProjectId || 'Configured'}` : ''}
           tone={firestoreCheck?.connected ? 'positive' : 'danger'}
           icon={<Database className="w-4 h-4" />}
         />
         <KpiCard
           label="Razorpay Gateway"
           value={health?.razorpay.configured ? health.razorpay.mode.toUpperCase() : 'PLACEHOLDER'}
-          sublabel={health?.razorpay.webhookConfigured ? 'Webhook secret active' : 'Webhook secret pending'}
+          sublabel={health?.razorpay.webhookSecretConfigured ? 'Webhook secret active' : 'Webhook secret pending'}
           tone={health?.razorpay.configured ? 'positive' : 'warning'}
         />
         <KpiCard
           label="Storage Vault Usage"
-          value={health ? `${((health.storage.privateVaultBytes + health.storage.publicSamplesBytes + health.storage.publicCoversBytes) / (1024 * 1024)).toFixed(2)} MB` : '—'}
-          sublabel={health ? `${health.storage.privateVaultCount} private · ${health.storage.publicCoversCount + health.storage.publicSamplesCount} public` : ''}
+          value={health ? `${(health.storageStats.totalBytes / (1024 * 1024)).toFixed(2)} MB` : '—'}
+          sublabel={health ? `${health.storageStats.privateVaultFiles} private · ${health.storageStats.coverFiles + health.storageStats.sampleFiles} public` : ''}
           icon={<HardDrive className="w-4 h-4" />}
         />
       </div>
@@ -384,11 +384,11 @@ export const SettingsHealthModule: React.FC<SettingsHealthModuleProps> = ({
         <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
           <h3 className="text-sm font-semibold">Honest Production Launch Checklist</h3>
           {[
-            { label: 'Firebase Project & Firestore Security Rules Deployed', ok: Boolean(firestoreCheck?.connected && health?.firebase.projectId) },
+            { label: 'Firebase Project & Firestore Security Rules Deployed', ok: Boolean(firestoreCheck?.connected && health?.firebaseProjectId && health.firebaseProjectId !== 'unconfigured') },
             { label: 'Private Paid Digital Vault Non-Public', ok: true },
             { label: 'Real Razorpay API Keys Configured (Non-Placeholder)', ok: Boolean(health?.razorpay.configured) },
-            { label: 'Razorpay Webhook Secret Configured', ok: Boolean(health?.razorpay.webhookConfigured) },
-            { label: 'Flagship & Catalog Products Have Attached Master Files', ok: Boolean(health?.catalog.missingFileProducts === 0) },
+            { label: 'Razorpay Webhook Secret Configured', ok: Boolean(health?.razorpay.webhookSecretConfigured) },
+            { label: 'Flagship & Catalog Products Have Attached Master Files', ok: Boolean(health && (health.counts.missingFileProducts ?? 0) === 0) },
           ].map((item) => (
             <div key={item.label} className="flex items-center justify-between py-2 border-b border-slate-100 dark:border-slate-800 last:border-0">
               <span>{item.label}</span>
@@ -416,16 +416,16 @@ export const SettingsHealthModule: React.FC<SettingsHealthModuleProps> = ({
             <div>
               <div className="text-[11px] text-slate-500">Local DB Snapshot Size</div>
               <div className="font-medium tabular-nums mt-0.5">
-                {health ? `${(health.storage.dbSizeBytes / 1024).toFixed(1)} KB` : '—'}
+                {health ? `${(health.databaseSizeBytes / 1024).toFixed(1)} KB` : '—'}
               </div>
             </div>
           </div>
 
-          {!health || health.errors.recent.length === 0 ? (
+          {!health || !health.recentErrors || health.recentErrors.length === 0 ? (
             <p className="text-slate-500 py-4 text-center">Zero operational errors recorded.</p>
           ) : (
             <div className="space-y-2 max-h-56 overflow-y-auto">
-              {health.errors.recent.map((e) => (
+              {health.recentErrors.map((e) => (
                 <div key={e.id} className="rounded border border-rose-200 dark:border-rose-900 bg-rose-50/40 dark:bg-rose-950/30 p-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <StatusLabel label={e.source} tone="danger" />

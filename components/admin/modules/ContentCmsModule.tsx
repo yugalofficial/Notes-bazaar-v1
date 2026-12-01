@@ -36,7 +36,7 @@ export const ContentCmsModule: React.FC<ContentCmsModuleProps> = ({ onToast }) =
 
   const validateDraft = (d: CmsContentData): string | null => {
     if (!d.heroTitle.trim()) return 'Hero headline cannot be empty.';
-    if (!d.contactEmail.trim() || !d.contactEmail.includes('@')) return 'Please enter a valid support contact email.';
+    if (!d.supportEmail.trim() || !d.supportEmail.includes('@')) return 'Please enter a valid support contact email.';
     return null;
   };
 
@@ -233,8 +233,8 @@ export const ContentCmsModule: React.FC<ContentCmsModuleProps> = ({ onToast }) =
               <label className="block font-medium mb-1">Featured Collection Heading</label>
               <input
                 type="text"
-                value={draft.featuredHeading}
-                onChange={(e) => setDraft({ ...draft, featuredHeading: e.target.value })}
+                value={draft.featuredSectionTitle}
+                onChange={(e) => setDraft({ ...draft, featuredSectionTitle: e.target.value })}
                 className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2"
               />
             </div>
@@ -242,8 +242,8 @@ export const ContentCmsModule: React.FC<ContentCmsModuleProps> = ({ onToast }) =
               <label className="block font-medium mb-1">Bestsellers Section Heading</label>
               <input
                 type="text"
-                value={draft.bestsellersHeading}
-                onChange={(e) => setDraft({ ...draft, bestsellersHeading: e.target.value })}
+                value={draft.bestsellerSectionTitle}
+                onChange={(e) => setDraft({ ...draft, bestsellerSectionTitle: e.target.value })}
                 className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2"
               />
             </div>
@@ -251,17 +251,17 @@ export const ContentCmsModule: React.FC<ContentCmsModuleProps> = ({ onToast }) =
               <label className="block font-medium mb-1">Latest Uploads Heading</label>
               <input
                 type="text"
-                value={draft.latestHeading}
-                onChange={(e) => setDraft({ ...draft, latestHeading: e.target.value })}
+                value={draft.latestSectionTitle}
+                onChange={(e) => setDraft({ ...draft, latestSectionTitle: e.target.value })}
                 className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2"
               />
             </div>
             <div>
-              <label className="block font-medium mb-1">Footer Tagline</label>
+              <label className="block font-medium mb-1">Hero Eyebrow / Tagline</label>
               <input
                 type="text"
-                value={draft.footerTagline}
-                onChange={(e) => setDraft({ ...draft, footerTagline: e.target.value })}
+                value={draft.heroEyebrow}
+                onChange={(e) => setDraft({ ...draft, heroEyebrow: e.target.value })}
                 className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2"
               />
             </div>
@@ -336,8 +336,8 @@ export const ContentCmsModule: React.FC<ContentCmsModuleProps> = ({ onToast }) =
               <label className="block font-medium mb-1">Refund Policy Summary</label>
               <textarea
                 rows={3}
-                value={draft.refundPolicyBody}
-                onChange={(e) => setDraft({ ...draft, refundPolicyBody: e.target.value })}
+                value={draft.refundPolicyContent}
+                onChange={(e) => setDraft({ ...draft, refundPolicyContent: e.target.value })}
                 className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2"
               />
             </div>
@@ -345,8 +345,8 @@ export const ContentCmsModule: React.FC<ContentCmsModuleProps> = ({ onToast }) =
               <label className="block font-medium mb-1">Privacy Policy Summary</label>
               <textarea
                 rows={3}
-                value={draft.privacyPolicyBody}
-                onChange={(e) => setDraft({ ...draft, privacyPolicyBody: e.target.value })}
+                value={draft.privacyContent}
+                onChange={(e) => setDraft({ ...draft, privacyContent: e.target.value })}
                 className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2"
               />
             </div>
@@ -354,8 +354,8 @@ export const ContentCmsModule: React.FC<ContentCmsModuleProps> = ({ onToast }) =
               <label className="block font-medium mb-1">Terms of Service Summary</label>
               <textarea
                 rows={3}
-                value={draft.termsPolicyBody}
-                onChange={(e) => setDraft({ ...draft, termsPolicyBody: e.target.value })}
+                value={draft.termsContent}
+                onChange={(e) => setDraft({ ...draft, termsContent: e.target.value })}
                 className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2"
               />
             </div>
@@ -368,17 +368,17 @@ export const ContentCmsModule: React.FC<ContentCmsModuleProps> = ({ onToast }) =
               <label className="block font-medium mb-1">Support Email *</label>
               <input
                 type="email"
-                value={draft.contactEmail}
-                onChange={(e) => setDraft({ ...draft, contactEmail: e.target.value })}
+                value={draft.supportEmail}
+                onChange={(e) => setDraft({ ...draft, supportEmail: e.target.value })}
                 className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2"
               />
             </div>
             <div>
-              <label className="block font-medium mb-1">WhatsApp Support Number</label>
+              <label className="block font-medium mb-1">WhatsApp Support URL / Number</label>
               <input
                 type="text"
-                value={draft.contactWhatsapp}
-                onChange={(e) => setDraft({ ...draft, contactWhatsapp: e.target.value })}
+                value={draft.whatsappUrl}
+                onChange={(e) => setDraft({ ...draft, whatsappUrl: e.target.value })}
                 className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2"
               />
             </div>
@@ -441,19 +441,19 @@ export const ContentCmsModule: React.FC<ContentCmsModuleProps> = ({ onToast }) =
               <div className="grid grid-cols-3 gap-2 text-[11px]">
                 <div className="rounded border border-slate-200 dark:border-slate-800 p-2.5">
                   <div className="text-slate-400">Featured</div>
-                  <div className="font-semibold mt-0.5">{draft.featuredHeading}</div>
+                  <div className="font-semibold mt-0.5">{draft.featuredSectionTitle}</div>
                 </div>
                 <div className="rounded border border-slate-200 dark:border-slate-800 p-2.5">
                   <div className="text-slate-400">Bestsellers</div>
-                  <div className="font-semibold mt-0.5">{draft.bestsellersHeading}</div>
+                  <div className="font-semibold mt-0.5">{draft.bestsellerSectionTitle}</div>
                 </div>
                 <div className="rounded border border-slate-200 dark:border-slate-800 p-2.5">
                   <div className="text-slate-400">Latest</div>
-                  <div className="font-semibold mt-0.5">{draft.latestHeading}</div>
+                  <div className="font-semibold mt-0.5">{draft.latestSectionTitle}</div>
                 </div>
               </div>
               <div className="text-[11px] text-slate-500">
-                Footer: {draft.footerTagline} · Support: {draft.contactEmail}
+                Tagline: {draft.heroEyebrow} · Support: {draft.supportEmail}
               </div>
             </div>
             <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2">

@@ -4077,12 +4077,44 @@ async function startServer() {
       } catch {}
       return next();
     });
+    const cleanupSwScript = `
+// Self-destructing cleanup service worker: stops intercepting network requests, clears legacy caches, and unregisters itself.
+self.addEventListener('install', () => {
+  self.skipWaiting();
+});
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    try {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    } catch {}
+    try {
+      await self.clients.claim();
+    } catch {}
+    try {
+      await self.registration.unregister();
+    } catch {}
+  })());
+});
+`;
+    app.get(['/dev-sw.js', '/sw.js'], (_req: Request, res: Response) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+      res.setHeader('Service-Worker-Allowed', '/');
+      return res.send(cleanupSwScript);
+    });
     app.get('/@vite-plugin-pwa/pwa-entry-point-loaded', (_req: Request, res: Response) => {
-      res.setHeader('Content-Type', 'application/javascript');
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
       return res.send(`
 export default function registerDevSW() {
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-    navigator.serviceWorker.register('/dev-sw.js?dev-sw', { scope: '/', type: 'module' }).catch(function() {});
+    navigator.serviceWorker.getRegistrations().then(function(regs) {
+      regs.forEach(function(reg) {
+        reg.update().catch(function() {}).finally(function() {
+          reg.unregister().catch(function() {});
+        });
+      });
+    }).catch(function() {});
   }
 }
 `);

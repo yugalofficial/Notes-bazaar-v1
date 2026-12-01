@@ -1,6 +1,6 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import { getFirestore, initializeFirestore, doc, getDocFromServer, type Firestore } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import firebaseConfig from '../firebase-applet-config.json';
 
@@ -8,8 +8,52 @@ export const FOUNDER_ADMIN_EMAIL = 'yugalofficial63@gmail.com';
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
-// CRITICAL: Pass firebaseConfig.firestoreDatabaseId so Enterprise/named Firestore databases resolve properly
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+async function evictLegacyFirestoreSw(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    if ('caches' in window) {
+      await window.caches.delete('notesbazaar-firestore-cache');
+    }
+  } catch {}
+  try {
+    if ('serviceWorker' in navigator && import.meta.env.DEV) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      if (regs.length > 0) {
+        const controllerChanged = hadController
+          ? new Promise<void>((resolve) => {
+              const timer = window.setTimeout(resolve, 1000);
+              navigator.serviceWorker.addEventListener(
+                'controllerchange',
+                () => {
+                  window.clearTimeout(timer);
+                  resolve();
+                },
+                { once: true }
+              );
+            })
+          : Promise.resolve();
+        await Promise.all(regs.map((reg) => reg.update().catch(() => {})));
+        await controllerChanged;
+        await Promise.all(regs.map((reg) => reg.unregister().catch(() => {})));
+      }
+    }
+  } catch {}
+}
+
+// CRITICAL: Pass firebaseConfig.firestoreDatabaseId so Enterprise/named Firestore databases resolve properly.
+// Enable experimentalForceLongPolling so sandboxed iframes and proxies never stall WebChannel streams.
+let firestoreDb: Firestore;
+try {
+  firestoreDb = initializeFirestore(
+    app,
+    { experimentalForceLongPolling: true },
+    firebaseConfig.firestoreDatabaseId
+  );
+} catch {
+  firestoreDb = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+}
+export const db = firestoreDb;
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();
@@ -74,6 +118,7 @@ export function handleFirestoreError(
 }
 
 async function testConnection() {
+  await evictLegacyFirestoreSw();
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
