@@ -2,15 +2,19 @@
   "entities": {
     "AdminRecord": {
       "title": "AdminRecord",
-      "description": "Authorized administrator registry record",
+      "description": "Authorized administrator registry record with granular RBAC role",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "email": { "type": "string", "format": "email", "maxLength": 200 },
-        "role": { "type": "string", "enum": ["admin", "super_admin"] },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["owner", "product_manager", "order_manager", "customer_support", "content_manager", "admin", "super_admin"] },
+        "status": { "type": "string", "enum": ["active", "disabled"] },
+        "invitedBy": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["uid", "email", "role", "createdAt"]
+      "required": ["uid", "email", "role", "status", "createdAt", "updatedAt"]
     },
     "Category": {
       "title": "Category",
@@ -34,8 +38,9 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 120, "pattern": "^[a-z0-9\\-]+$" },
         "title": { "type": "string", "minLength": 3, "maxLength": 180 },
-        "description": { "type": "string", "minLength": 10, "maxLength": 3000 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 4000 },
         "category": { "type": "string", "minLength": 2, "maxLength": 100 },
         "examType": { "type": "string", "minLength": 2, "maxLength": 60 },
         "productType": { "type": "string", "maxLength": 60 },
@@ -49,11 +54,17 @@
         "fileSizeLabel": { "type": "string", "maxLength": 40 },
         "fileStatus": { "type": "string", "enum": ["ready", "file_pending"] },
         "hasFreeSample": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["published", "draft", "scheduled", "archived"] },
+        "publishAt": { "type": "string", "maxLength": 60 },
         "isPublished": { "type": "boolean" },
         "isFeatured": { "type": "boolean" },
         "isBestseller": { "type": "boolean" },
         "pagesCount": { "type": "string", "maxLength": 40 },
         "updatedLabel": { "type": "string", "maxLength": 100 },
+        "seoTitle": { "type": "string", "maxLength": 160 },
+        "metaDescription": { "type": "string", "maxLength": 320 },
+        "tags": { "type": "array" },
+        "collections": { "type": "array" },
         "examSuitability": { "type": "array" },
         "keyTopics": { "type": "array" },
         "downloadLimit": { "type": "number" },
@@ -73,6 +84,7 @@
         "fileName": { "type": "string", "minLength": 1, "maxLength": 200 },
         "fileType": { "type": "string", "minLength": 1, "maxLength": 100 },
         "sizeBytes": { "type": "number" },
+        "version": { "type": "number" },
         "uploadedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -87,6 +99,7 @@
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "membershipType": { "type": "string", "enum": ["none", "basic", "pro", "elite"] },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -99,6 +112,7 @@
       "properties": {
         "email": { "type": "string", "format": "email", "maxLength": 200 },
         "phone": { "type": "string", "maxLength": 30 },
+        "internalNotes": { "type": "string", "maxLength": 2000 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -123,10 +137,12 @@
         "currency": { "type": "string", "enum": ["INR"] },
         "status": { "type": "string", "enum": ["pending", "paid", "failed", "cancelled", "refunded"] },
         "deliveryStatus": { "type": "string", "enum": ["pending", "delivered", "awaiting_pdf", "revoked"] },
+        "refundStatus": { "type": "string", "enum": ["none", "requested", "processed", "failed"] },
         "razorpayOrderId": { "type": "string", "maxLength": 120 },
         "paymentId": { "type": "string", "maxLength": 120 },
         "paymentMethod": { "type": "string", "maxLength": 60 },
         "verifiedByServer": { "type": "boolean" },
+        "internalNotes": { "type": "string", "maxLength": 2000 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -169,7 +185,7 @@
     },
     "SupportTicket": {
       "title": "SupportTicket",
-      "description": "Customer support inquiry",
+      "description": "Customer support inquiry with priority and assignment tracking",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -179,6 +195,9 @@
         "subject": { "type": "string", "minLength": 3, "maxLength": 200 },
         "message": { "type": "string", "minLength": 5, "maxLength": 3000 },
         "orderId": { "type": "string", "maxLength": 100 },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "assignedAdmin": { "type": "string", "maxLength": 200 },
+        "internalNotes": { "type": "string", "maxLength": 2000 },
         "status": { "type": "string", "enum": ["open", "in_progress", "resolved"] },
         "adminReply": { "type": "string", "maxLength": 3000 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -186,9 +205,97 @@
       },
       "required": ["id", "userId", "name", "email", "subject", "message", "status", "createdAt", "updatedAt"]
     },
+    "Coupon": {
+      "title": "Coupon",
+      "description": "Discount coupon configuration managed by authorized admins",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 2, "maxLength": 40, "pattern": "^[A-Z0-9_\\-]+$" },
+        "discountType": { "type": "string", "enum": ["percent", "fixed"] },
+        "discountValue": { "type": "number" },
+        "minOrderAmount": { "type": "number" },
+        "maxDiscount": { "type": "number" },
+        "applicableProductId": { "type": "string", "maxLength": 100 },
+        "applicableCategory": { "type": "string", "maxLength": 100 },
+        "usageLimit": { "type": "number" },
+        "perCustomerLimit": { "type": "number" },
+        "firstOrderOnly": { "type": "boolean" },
+        "usedCount": { "type": "number" },
+        "startsAt": { "type": "string", "maxLength": 60 },
+        "expiresAt": { "type": "string", "maxLength": 60 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "code", "discountType", "discountValue", "usedCount", "isActive", "createdAt", "updatedAt"]
+    },
+    "CmsDocument": {
+      "title": "CmsDocument",
+      "description": "Storefront website CMS content (published readable publicly, draft admin-only)",
+      "type": "object",
+      "properties": {
+        "stage": { "type": "string", "enum": ["draft", "published"] },
+        "heroTitle": { "type": "string", "maxLength": 200 },
+        "heroSubtitle": { "type": "string", "maxLength": 600 },
+        "announcementEnabled": { "type": "boolean" },
+        "announcementText": { "type": "string", "maxLength": 300 },
+        "aboutHeading": { "type": "string", "maxLength": 200 },
+        "aboutBody": { "type": "string", "maxLength": 6000 },
+        "updatedBy": { "type": "string", "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["stage", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Tamper-resistant append-only administrative activity log",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "action": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "targetType": { "type": "string", "maxLength": 80 },
+        "targetId": { "type": "string", "maxLength": 120 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "details": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorEmail", "action", "details", "createdAt"]
+    },
+    "AdminNotification": {
+      "title": "AdminNotification",
+      "description": "Operational alert and notification feed for NotesBazaar administrators",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "maxLength": 40 },
+        "severity": { "type": "string", "enum": ["info", "success", "warning", "error"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 800 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "type", "severity", "title", "message", "read", "createdAt"]
+    },
+    "NewsletterSubscriber": {
+      "title": "NewsletterSubscriber",
+      "description": "Opt-in newsletter subscriber record with explicit consent timestamp",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "name": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["subscribed", "unsubscribed"] },
+        "consentGiven": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "status", "consentGiven", "createdAt"]
+    },
     "SiteSetting": {
       "title": "SiteSetting",
-      "description": "Public storefront copy and announcement configuration",
+      "description": "Public storefront copy, SEO, checkout policy, and maintenance settings",
       "type": "object",
       "properties": {
         "brandTagline": { "type": "string", "maxLength": 160 },
@@ -197,6 +304,7 @@
         "contactEmail": { "type": "string", "format": "email", "maxLength": 200 },
         "announcementEnabled": { "type": "boolean" },
         "announcementText": { "type": "string", "maxLength": 300 },
+        "maintenanceMode": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["updatedAt"]
@@ -205,7 +313,7 @@
   "firestore": {
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
-      "description": "Admin role lookup table checked by Firestore Security Rules"
+      "description": "RBAC admin role lookup table (owner-only writes)"
     },
     "/categories/{categoryId}": {
       "schema": { "$ref": "#/entities/Category" },
@@ -213,11 +321,11 @@
     },
     "/products/{productId}": {
       "schema": { "$ref": "#/entities/Product" },
-      "description": "Public digital notes catalog metadata (published items readable publicly; admin-only writes)"
+      "description": "Public digital notes catalog metadata (published items readable publicly; owner/product_manager writes)"
     },
     "/products/{productId}/privateFiles/{fileDocId}": {
       "schema": { "$ref": "#/entities/PrivateProductFile" },
-      "description": "Admin-only private Firebase Storage / backend file paths for paid PDFs"
+      "description": "Admin-only private storage file paths for paid PDFs"
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
@@ -225,15 +333,15 @@
     },
     "/users/{userId}/private/{docId}": {
       "schema": { "$ref": "#/entities/UserPrivateInfo" },
-      "description": "Strictly owner/admin-scoped PII (email, phone)"
+      "description": "Strictly owner/admin-scoped PII (email, phone, admin notes)"
     },
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/Order" },
-      "description": "Order records restricted to order owner or admin; free-item claims validated against product price == 0"
+      "description": "Order records restricted to order owner or authorized order/support admin"
     },
     "/entitlements/{entitlementId}": {
       "schema": { "$ref": "#/entities/Entitlement" },
-      "description": "Purchase download entitlements restricted to owner or admin"
+      "description": "Purchase download entitlements restricted to owner or authorized admin"
     },
     "/reviews/{reviewId}": {
       "schema": { "$ref": "#/entities/Review" },
@@ -241,11 +349,31 @@
     },
     "/supportTickets/{ticketId}": {
       "schema": { "$ref": "#/entities/SupportTicket" },
-      "description": "Customer support tickets strictly scoped to ticket owner or admin"
+      "description": "Customer support tickets strictly scoped to ticket owner or support/order admin"
+    },
+    "/coupons/{couponId}": {
+      "schema": { "$ref": "#/entities/Coupon" },
+      "description": "Discount coupons managed by owner, product_manager, or content_manager"
+    },
+    "/cmsContent/{docId}": {
+      "schema": { "$ref": "#/entities/CmsDocument" },
+      "description": "Website CMS draft and published documents"
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only tamper-resistant admin audit log (updates and deletes forbidden)"
+    },
+    "/adminNotifications/{notifId}": {
+      "schema": { "$ref": "#/entities/AdminNotification" },
+      "description": "Admin operational notifications with read state"
+    },
+    "/newsletterSubscribers/{subId}": {
+      "schema": { "$ref": "#/entities/NewsletterSubscriber" },
+      "description": "Opt-in newsletter subscriber registry (admin read, consent-verified opt-in)"
     },
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/SiteSetting" },
-      "description": "Public storefront configuration readable by visitors, writable only by admins"
+      "description": "Storefront configuration readable by visitors, writable only by owner admin"
     }
   }
 }

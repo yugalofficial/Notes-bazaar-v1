@@ -11,7 +11,7 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // PILLAR 3 & 4: Hardened Global Identity & Validation Primitives
+    // PILLAR 3 & 4: Hardened Global Identity, RBAC & Validation Primitives
     // =========================================================================
     function isSignedIn() {
       return request.auth != null;
@@ -25,11 +25,44 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    function isAdmin() {
-      return isVerifiedUser() && (
-        request.auth.token.email == 'yugalofficial63@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+    function isFounderAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'yugalofficial63@gmail.com';
+    }
+
+    function isRegisteredAdmin() {
+      return isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isAnyAdmin() {
+      return isFounderAdmin() || isRegisteredAdmin();
+    }
+
+    function hasAdminRole(allowedRoles) {
+      return isFounderAdmin() || (
+        isRegisteredAdmin()
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.status == 'active'
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in allowedRoles
       );
+    }
+
+    function isOwnerAdmin() {
+      return hasAdminRole(['owner', 'super_admin']);
+    }
+
+    function canManageProducts() {
+      return hasAdminRole(['owner', 'super_admin', 'admin', 'product_manager']);
+    }
+
+    function canManageOrders() {
+      return hasAdminRole(['owner', 'super_admin', 'admin', 'order_manager']);
+    }
+
+    function canReadOrdersOrSupport() {
+      return hasAdminRole(['owner', 'super_admin', 'admin', 'order_manager', 'customer_support']);
+    }
+
+    function canManageContent() {
+      return hasAdminRole(['owner', 'super_admin', 'admin', 'content_manager', 'product_manager']);
     }
 
     function isValidId(id) {
@@ -37,7 +70,7 @@ service cloud.firestore {
     }
 
     function isValidSlug(slug) {
-      return slug is string && slug.size() >= 2 && slug.size() <= 80 && slug.matches('^[a-z0-9\\-]+$');
+      return slug is string && slug.size() >= 2 && slug.size() <= 120 && slug.matches('^[a-z0-9\\-]+$');
     }
 
     function isValidEmail(email) {
@@ -61,6 +94,17 @@ service cloud.firestore {
     // =========================================================================
     // PILLAR 2: Standalone Validation Blueprints (Anti-Update-Gap)
     // =========================================================================
+    function isValidAdminRecord(data, userId) {
+      return data.uid is string && data.uid == userId && isValidId(data.uid)
+        && isValidEmail(data.email)
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120))
+        && data.role in ['owner', 'product_manager', 'order_manager', 'customer_support', 'content_manager', 'admin', 'super_admin']
+        && data.status in ['active', 'disabled']
+        && (!('invitedBy' in data) || (data.invitedBy is string && data.invitedBy.size() <= 200))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidCategory(data, categoryId) {
       return data.id is string && data.id == categoryId && isValidId(data.id)
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
@@ -74,8 +118,9 @@ service cloud.firestore {
 
     function isValidProduct(data, productId) {
       return data.id is string && data.id == productId && isValidId(data.id)
+        && (!('slug' in data) || isValidSlug(data.slug))
         && data.title is string && data.title.size() >= 3 && data.title.size() <= 180
-        && data.description is string && data.description.size() >= 10 && data.description.size() <= 3000
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 4000
         && data.category is string && data.category.size() >= 2 && data.category.size() <= 100
         && data.examType is string && data.examType.size() >= 2 && data.examType.size() <= 60
         && (!('productType' in data) || (data.productType is string && data.productType.size() <= 60))
@@ -89,11 +134,17 @@ service cloud.firestore {
         && (!('fileSizeLabel' in data) || (data.fileSizeLabel is string && data.fileSizeLabel.size() <= 40))
         && data.fileStatus in ['ready', 'file_pending']
         && (!('hasFreeSample' in data) || data.hasFreeSample is bool)
+        && (!('status' in data) || data.status in ['published', 'draft', 'scheduled', 'archived'])
+        && (!('publishAt' in data) || (data.publishAt is string && data.publishAt.size() <= 60))
         && data.isPublished is bool
         && data.isFeatured is bool
         && (!('isBestseller' in data) || data.isBestseller is bool)
         && (!('pagesCount' in data) || (data.pagesCount is string && data.pagesCount.size() <= 40))
         && (!('updatedLabel' in data) || (data.updatedLabel is string && data.updatedLabel.size() <= 100))
+        && (!('seoTitle' in data) || (data.seoTitle is string && data.seoTitle.size() <= 160))
+        && (!('metaDescription' in data) || (data.metaDescription is string && data.metaDescription.size() <= 320))
+        && (!('tags' in data) || isValidStringList(data.tags, 15))
+        && (!('collections' in data) || isValidStringList(data.collections, 10))
         && (!('examSuitability' in data) || isValidStringList(data.examSuitability, 12))
         && (!('keyTopics' in data) || isValidStringList(data.keyTopics, 25))
         && (!('downloadLimit' in data) || (data.downloadLimit is number && data.downloadLimit >= 1 && data.downloadLimit <= 100))
@@ -108,6 +159,7 @@ service cloud.firestore {
         && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200
         && data.fileType is string && data.fileType.size() >= 1 && data.fileType.size() <= 100
         && data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 104857600
+        && (!('version' in data) || (data.version is number && data.version >= 1 && data.version <= 1000))
         && data.uploadedByUid is string && isValidId(data.uploadedByUid)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -117,6 +169,7 @@ service cloud.firestore {
       return data.uid is string && data.uid == userId && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
         && data.membershipType in ['none', 'basic', 'pro', 'elite']
+        && (!('status' in data) || data.status in ['active', 'suspended'])
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -124,6 +177,7 @@ service cloud.firestore {
     function isValidUserPrivateInfo(data) {
       return isValidEmail(data.email)
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && (!('internalNotes' in data) || (data.internalNotes is string && data.internalNotes.size() <= 2000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -143,10 +197,12 @@ service cloud.firestore {
         && data.currency == 'INR'
         && data.status in ['pending', 'paid', 'failed', 'cancelled', 'refunded']
         && (!('deliveryStatus' in data) || data.deliveryStatus in ['pending', 'delivered', 'awaiting_pdf', 'revoked'])
+        && (!('refundStatus' in data) || data.refundStatus in ['none', 'requested', 'processed', 'failed'])
         && (!('razorpayOrderId' in data) || (data.razorpayOrderId is string && data.razorpayOrderId.size() <= 120))
         && (!('paymentId' in data) || (data.paymentId is string && data.paymentId.size() <= 120))
         && (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 60))
         && (!('verifiedByServer' in data) || data.verifiedByServer is bool)
+        && (!('internalNotes' in data) || (data.internalNotes is string && data.internalNotes.size() <= 2000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -184,10 +240,76 @@ service cloud.firestore {
         && data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 200
         && data.message is string && data.message.size() >= 5 && data.message.size() <= 3000
         && (!('orderId' in data) || (data.orderId is string && data.orderId.size() <= 100))
+        && (!('priority' in data) || data.priority in ['low', 'medium', 'high', 'urgent'])
+        && (!('assignedAdmin' in data) || (data.assignedAdmin is string && data.assignedAdmin.size() <= 200))
+        && (!('internalNotes' in data) || (data.internalNotes is string && data.internalNotes.size() <= 2000))
         && data.status in ['open', 'in_progress', 'resolved']
         && (!('adminReply' in data) || (data.adminReply is string && data.adminReply.size() <= 3000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidCoupon(data, couponId) {
+      return data.id is string && data.id == couponId && isValidId(data.id)
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 40 && data.code.matches('^[A-Z0-9_\\-]+$')
+        && data.discountType in ['percent', 'fixed']
+        && data.discountValue is number && data.discountValue >= 0 && data.discountValue <= 100000
+        && (!('minOrderAmount' in data) || (data.minOrderAmount is number && data.minOrderAmount >= 0 && data.minOrderAmount <= 200000))
+        && (!('maxDiscount' in data) || (data.maxDiscount is number && data.maxDiscount >= 0 && data.maxDiscount <= 100000))
+        && (!('applicableProductId' in data) || (data.applicableProductId is string && data.applicableProductId.size() <= 100))
+        && (!('applicableCategory' in data) || (data.applicableCategory is string && data.applicableCategory.size() <= 100))
+        && (!('usageLimit' in data) || (data.usageLimit is number && data.usageLimit >= 0 && data.usageLimit <= 1000000))
+        && (!('perCustomerLimit' in data) || (data.perCustomerLimit is number && data.perCustomerLimit >= 0 && data.perCustomerLimit <= 100))
+        && (!('firstOrderOnly' in data) || data.firstOrderOnly is bool)
+        && data.usedCount is number && data.usedCount >= 0 && data.usedCount <= 1000000
+        && (!('startsAt' in data) || (data.startsAt is string && data.startsAt.size() <= 60))
+        && (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.size() <= 60))
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCmsDocument(data) {
+      return data.stage in ['draft', 'published']
+        && (!('heroTitle' in data) || (data.heroTitle is string && data.heroTitle.size() <= 200))
+        && (!('heroSubtitle' in data) || (data.heroSubtitle is string && data.heroSubtitle.size() <= 600))
+        && (!('announcementEnabled' in data) || data.announcementEnabled is bool)
+        && (!('announcementText' in data) || (data.announcementText is string && data.announcementText.size() <= 300))
+        && (!('aboutHeading' in data) || (data.aboutHeading is string && data.aboutHeading.size() <= 200))
+        && (!('aboutBody' in data) || (data.aboutBody is string && data.aboutBody.size() <= 6000))
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 200))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data, logId) {
+      return data.id is string && data.id == logId && isValidId(data.id)
+        && data.actorUid is string && isValidId(data.actorUid)
+        && isValidEmail(data.actorEmail)
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 120
+        && (!('targetType' in data) || (data.targetType is string && data.targetType.size() <= 80))
+        && (!('targetId' in data) || (data.targetId is string && data.targetId.size() <= 120))
+        && (!('reason' in data) || (data.reason is string && data.reason.size() <= 500))
+        && data.details is string && data.details.size() >= 1 && data.details.size() <= 2000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data, notifId) {
+      return data.id is string && data.id == notifId && isValidId(data.id)
+        && data.type is string && data.type.size() >= 2 && data.type.size() <= 40
+        && data.severity in ['info', 'success', 'warning', 'error']
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 180
+        && data.message is string && data.message.size() >= 2 && data.message.size() <= 800
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNewsletterSubscriber(data, subId) {
+      return data.id is string && data.id == subId && isValidId(data.id)
+        && isValidEmail(data.email)
+        && (!('name' in data) || (data.name is string && data.name.size() <= 120))
+        && data.status in ['subscribed', 'unsubscribed']
+        && data.consentGiven == true
+        && data.createdAt is timestamp;
     }
 
     function isValidSiteSetting(data) {
@@ -197,26 +319,44 @@ service cloud.firestore {
         && (!('contactEmail' in data) || isValidEmail(data.contactEmail))
         && (!('announcementEnabled' in data) || data.announcementEnabled is bool)
         && (!('announcementText' in data) || (data.announcementText is string && data.announcementText.size() <= 300))
+        && (!('maintenanceMode' in data) || data.maintenanceMode is bool)
         && data.updatedAt is timestamp;
     }
 
     // =========================================================================
-    // COLLECTION: /admins/{userId}
+    // COLLECTION: /admins/{userId} (Owner-Only Management)
     // =========================================================================
     match /admins/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin();
-      allow create, update, delete: if isValidId(userId) && isAdmin();
+      allow get: if isValidId(userId) && (isOwner(userId) || isOwnerAdmin());
+      allow list: if isAnyAdmin();
+
+      allow create: if isOwnerAdmin()
+        && isValidId(userId)
+        && incoming().keys().hasAll(['uid', 'email', 'role', 'status', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'email', 'displayName', 'role', 'status', 'invitedBy', 'createdAt', 'updatedAt'])
+        && isValidAdminRecord(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwnerAdmin()
+        && isValidId(userId)
+        && isValidAdminRecord(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'role', 'status', 'invitedBy', 'updatedAt']);
+
+      allow delete: if isOwnerAdmin() && isValidId(userId) && userId != request.auth.uid;
     }
 
     // =========================================================================
     // COLLECTION: /categories/{categoryId}
     // =========================================================================
     match /categories/{categoryId} {
-      allow get: if isValidId(categoryId) && (existing().isActive == true || isAdmin());
-      allow list: if resource.data.isActive == true || isAdmin();
+      allow get: if isValidId(categoryId) && (existing().isActive == true || canManageProducts());
+      allow list: if resource.data.isActive == true || isAnyAdmin();
 
-      allow create: if isAdmin()
+      allow create: if canManageProducts()
         && isValidId(categoryId)
         && incoming().keys().hasAll(['id', 'name', 'slug', 'sortOrder', 'isActive', 'createdAt', 'updatedAt'])
         && incoming().keys().hasOnly(['id', 'name', 'slug', 'description', 'sortOrder', 'isActive', 'createdAt', 'updatedAt'])
@@ -224,7 +364,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isAdmin()
+      allow update: if canManageProducts()
         && isValidId(categoryId)
         && isValidCategory(incoming(), categoryId)
         && incoming().createdAt == existing().createdAt
@@ -232,71 +372,73 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'slug', 'description', 'sortOrder', 'isActive', 'updatedAt']);
 
-      allow delete: if isAdmin() && isValidId(categoryId);
+      allow delete: if canManageProducts() && isValidId(categoryId);
     }
 
     // =========================================================================
     // COLLECTION: /products/{productId} & /privateFiles/{fileDocId}
     // =========================================================================
     match /products/{productId} {
-      allow get: if isValidId(productId) && (existing().isPublished == true || isAdmin());
-      allow list: if resource.data.isPublished == true || isAdmin();
+      allow get: if isValidId(productId) && (existing().isPublished == true || canManageProducts());
+      allow list: if resource.data.isPublished == true || isAnyAdmin();
 
-      allow create: if isAdmin()
+      allow create: if canManageProducts()
         && isValidId(productId)
         && incoming().keys().hasAll(['id', 'title', 'description', 'category', 'examType', 'price', 'currency', 'fileStatus', 'isPublished', 'isFeatured', 'createdAt', 'updatedAt'])
         && incoming().keys().hasOnly([
-          'id', 'title', 'description', 'category', 'examType', 'productType',
+          'id', 'slug', 'title', 'description', 'category', 'examType', 'productType',
           'price', 'originalPrice', 'currency', 'coverImage', 'previewImages',
           'fileName', 'fileType', 'fileSizeLabel', 'fileStatus', 'hasFreeSample',
-          'isPublished', 'isFeatured', 'isBestseller', 'pagesCount', 'updatedLabel',
-          'examSuitability', 'keyTopics', 'downloadLimit', 'rating', 'reviewsCount',
-          'createdAt', 'updatedAt'
+          'status', 'publishAt', 'isPublished', 'isFeatured', 'isBestseller',
+          'pagesCount', 'updatedLabel', 'seoTitle', 'metaDescription',
+          'tags', 'collections', 'examSuitability', 'keyTopics', 'downloadLimit',
+          'rating', 'reviewsCount', 'createdAt', 'updatedAt'
         ])
         && isValidProduct(incoming(), productId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isAdmin()
+      allow update: if canManageProducts()
         && isValidId(productId)
         && isValidProduct(incoming(), productId)
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'description', 'category', 'examType', 'productType',
+          'slug', 'title', 'description', 'category', 'examType', 'productType',
           'price', 'originalPrice', 'coverImage', 'previewImages',
           'fileName', 'fileType', 'fileSizeLabel', 'fileStatus', 'hasFreeSample',
-          'isPublished', 'isFeatured', 'isBestseller', 'pagesCount', 'updatedLabel',
-          'examSuitability', 'keyTopics', 'downloadLimit', 'rating', 'reviewsCount',
-          'updatedAt'
+          'status', 'publishAt', 'isPublished', 'isFeatured', 'isBestseller',
+          'pagesCount', 'updatedLabel', 'seoTitle', 'metaDescription',
+          'tags', 'collections', 'examSuitability', 'keyTopics', 'downloadLimit',
+          'rating', 'reviewsCount', 'updatedAt'
         ]);
 
-      allow delete: if isAdmin() && isValidId(productId);
+      allow delete: if canManageProducts() && isValidId(productId);
 
-      // Private downloadable storage paths — strictly admin-only
+      // Private downloadable storage paths — strictly owner/product_manager only
       match /privateFiles/{fileDocId} {
-        allow get: if isValidId(productId) && isValidId(fileDocId) && isAdmin();
-        allow list: if isAdmin();
+        allow get: if isValidId(productId) && isValidId(fileDocId) && canManageProducts();
+        allow list: if isAnyAdmin();
 
-        allow create: if isAdmin()
+        allow create: if canManageProducts()
           && isValidId(productId) && isValidId(fileDocId)
           && incoming().keys().hasAll(['storagePath', 'fileName', 'fileType', 'sizeBytes', 'uploadedByUid', 'createdAt', 'updatedAt'])
-          && incoming().keys().hasOnly(['storagePath', 'fileName', 'fileType', 'sizeBytes', 'uploadedByUid', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['storagePath', 'fileName', 'fileType', 'sizeBytes', 'version', 'uploadedByUid', 'createdAt', 'updatedAt'])
           && isValidPrivateProductFile(incoming())
           && incoming().uploadedByUid == request.auth.uid
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/products/$(productId));
 
-        allow update: if isAdmin()
+        allow update: if canManageProducts()
           && isValidId(productId) && isValidId(fileDocId)
           && isValidPrivateProductFile(incoming())
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['storagePath', 'fileName', 'fileType', 'sizeBytes', 'uploadedByUid', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['storagePath', 'fileName', 'fileType', 'sizeBytes', 'version', 'uploadedByUid', 'updatedAt']);
 
-        allow delete: if isAdmin() && isValidId(productId) && isValidId(fileDocId);
+        allow delete: if canManageProducts() && isValidId(productId) && isValidId(fileDocId);
       }
     }
 
@@ -304,16 +446,17 @@ service cloud.firestore {
     // COLLECTION: /users/{userId} & /private/{docId} (PII Split Collection)
     // =========================================================================
     match /users/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin();
+      allow get: if isValidId(userId) && (isOwner(userId) || canReadOrdersOrSupport());
+      allow list: if isAnyAdmin();
 
       allow create: if isVerifiedUser()
         && isValidId(userId)
         && isOwner(userId)
         && incoming().keys().hasAll(['uid', 'displayName', 'membershipType', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['uid', 'displayName', 'membershipType', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'displayName', 'membershipType', 'status', 'createdAt', 'updatedAt'])
         && isValidUserProfile(incoming(), userId)
         && incoming().membershipType == 'none'
+        && (!('status' in incoming()) || incoming().status == 'active')
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
@@ -324,15 +467,15 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'membershipType', 'updatedAt'])) ||
+          (canManageOrders() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'membershipType', 'status', 'updatedAt'])) ||
           (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
         );
 
-      allow delete: if isAdmin() && isValidId(userId);
+      allow delete: if isOwnerAdmin() && isValidId(userId);
 
       match /private/{docId} {
-        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
-        allow list: if isAdmin();
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || canReadOrdersOrSupport());
+        allow list: if isAnyAdmin();
 
         allow create: if isVerifiedUser()
           && isValidId(userId) && isValidId(docId)
@@ -350,11 +493,11 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && (
-            (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'updatedAt'])) ||
+            (canManageOrders() && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'internalNotes', 'updatedAt'])) ||
             (isOwner(userId) && incoming().email == existing().email && incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'updatedAt']))
           );
 
-        allow delete: if isAdmin() && isValidId(userId) && isValidId(docId);
+        allow delete: if isOwnerAdmin() && isValidId(userId) && isValidId(docId);
       }
     }
 
@@ -362,25 +505,25 @@ service cloud.firestore {
     // COLLECTION: /orders/{orderId}
     // =========================================================================
     match /orders/{orderId} {
-      allow get: if isValidId(orderId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow get: if isValidId(orderId) && isSignedIn() && (existing().userId == request.auth.uid || canReadOrdersOrSupport());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAnyAdmin());
 
-      // Clients can ONLY create an order if they are Admin OR claiming an authentic price == 0 free product
+      // Clients can ONLY create an order if they are Order/Owner Admin OR claiming an authentic price == 0 free product
       allow create: if isVerifiedUser()
         && isValidId(orderId)
         && incoming().keys().hasAll(['id', 'userId', 'customerEmail', 'productId', 'productTitle', 'amount', 'currency', 'status', 'createdAt', 'updatedAt'])
         && incoming().keys().hasOnly([
           'id', 'userId', 'customerEmail', 'customerName', 'productId', 'productTitle',
           'planId', 'amount', 'subtotal', 'discountAmount', 'tipAmount', 'currency',
-          'status', 'deliveryStatus', 'razorpayOrderId', 'paymentId', 'paymentMethod',
-          'verifiedByServer', 'createdAt', 'updatedAt'
+          'status', 'deliveryStatus', 'refundStatus', 'razorpayOrderId', 'paymentId',
+          'paymentMethod', 'verifiedByServer', 'internalNotes', 'createdAt', 'updatedAt'
         ])
         && isValidOrder(incoming(), orderId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/products/$(incoming().productId))
         && (
-          isAdmin() ||
+          canManageOrders() ||
           (
             incoming().userId == request.auth.uid
             && incoming().customerEmail == request.auth.token.email
@@ -391,8 +534,8 @@ service cloud.firestore {
           )
         );
 
-      // Terminal State Locking: refunded orders are locked; only Admin can manage order status updates
-      allow update: if isAdmin()
+      // Terminal State Locking: refunded orders are locked; unverified unpaid orders cannot be manually forged to paid
+      allow update: if canManageOrders()
         && isValidId(orderId)
         && isValidOrder(incoming(), orderId)
         && incoming().id == existing().id
@@ -401,19 +544,19 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && existing().status != 'refunded'
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'deliveryStatus', 'paymentId', 'paymentMethod', 'verifiedByServer', 'updatedAt']);
+        && (incoming().status != 'paid' || existing().status == 'paid')
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'deliveryStatus', 'refundStatus', 'internalNotes', 'updatedAt']);
 
-      allow delete: if isAdmin() && isValidId(orderId);
+      allow delete: if isOwnerAdmin() && isValidId(orderId);
     }
 
     // =========================================================================
     // COLLECTION: /entitlements/{entitlementId}
     // =========================================================================
     match /entitlements/{entitlementId} {
-      allow get: if isValidId(entitlementId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow get: if isValidId(entitlementId) && isSignedIn() && (existing().userId == request.auth.uid || canReadOrdersOrSupport());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAnyAdmin());
 
-      // Paid entitlements can NEVER be self-created by regular users; only Admin or verified price == 0 product claims
       allow create: if isVerifiedUser()
         && isValidId(entitlementId)
         && incoming().keys().hasAll(['id', 'userId', 'userEmail', 'productId', 'orderId', 'status', 'downloadCount', 'downloadLimit', 'grantedAt', 'updatedAt'])
@@ -423,7 +566,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/products/$(incoming().productId))
         && (
-          isAdmin() ||
+          canManageOrders() ||
           (
             incoming().userId == request.auth.uid
             && incoming().userEmail == request.auth.token.email
@@ -434,7 +577,7 @@ service cloud.firestore {
           )
         );
 
-      allow update: if isAdmin()
+      allow update: if canReadOrdersOrSupport()
         && isValidId(entitlementId)
         && isValidEntitlement(incoming(), entitlementId)
         && incoming().id == existing().id
@@ -444,7 +587,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'downloadCount', 'downloadLimit', 'updatedAt']);
 
-      allow delete: if isAdmin() && isValidId(entitlementId);
+      allow delete: if isOwnerAdmin() && isValidId(entitlementId);
     }
 
     // =========================================================================
@@ -465,7 +608,7 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/products/$(incoming().productId))
         && (
           incoming().verifiedPurchase == false ||
-          isAdmin() ||
+          canManageProducts() ||
           exists(/databases/$(database)/documents/entitlements/$(request.auth.uid + '_' + incoming().productId))
         );
 
@@ -478,24 +621,24 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'comment', 'verifiedPurchase', 'updatedAt'])) ||
+          (canManageProducts() && incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'comment', 'verifiedPurchase', 'updatedAt'])) ||
           (existing().userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'comment', 'updatedAt']))
         );
 
-      allow delete: if isVerifiedUser() && isValidId(reviewId) && (existing().userId == request.auth.uid || isAdmin());
+      allow delete: if isVerifiedUser() && isValidId(reviewId) && (existing().userId == request.auth.uid || canManageProducts());
     }
 
     // =========================================================================
     // COLLECTION: /supportTickets/{ticketId}
     // =========================================================================
     match /supportTickets/{ticketId} {
-      allow get: if isValidId(ticketId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow get: if isValidId(ticketId) && isSignedIn() && (existing().userId == request.auth.uid || canReadOrdersOrSupport());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAnyAdmin());
 
       allow create: if isVerifiedUser()
         && isValidId(ticketId)
         && incoming().keys().hasAll(['id', 'userId', 'name', 'email', 'subject', 'message', 'status', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['id', 'userId', 'name', 'email', 'subject', 'message', 'orderId', 'status', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'userId', 'name', 'email', 'subject', 'message', 'orderId', 'priority', 'status', 'createdAt', 'updatedAt'])
         && isValidSupportTicket(incoming(), ticketId)
         && incoming().userId == request.auth.uid
         && incoming().email == request.auth.token.email
@@ -503,38 +646,162 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isAdmin()
+      allow update: if canReadOrdersOrSupport()
         && isValidId(ticketId)
         && isValidSupportTicket(incoming(), ticketId)
         && incoming().id == existing().id
         && incoming().userId == existing().userId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'priority', 'assignedAdmin', 'internalNotes', 'adminReply', 'updatedAt']);
 
-      allow delete: if isAdmin() && isValidId(ticketId);
+      allow delete: if isOwnerAdmin() && isValidId(ticketId);
     }
 
     // =========================================================================
-    // COLLECTION: /settings/{settingId}
+    // COLLECTION: /coupons/{couponId}
+    // =========================================================================
+    match /coupons/{couponId} {
+      allow get: if isValidId(couponId) && (existing().isActive == true || canManageContent());
+      allow list: if isAnyAdmin();
+
+      allow create: if canManageContent()
+        && isValidId(couponId)
+        && incoming().keys().hasAll(['id', 'code', 'discountType', 'discountValue', 'usedCount', 'isActive', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly([
+          'id', 'code', 'discountType', 'discountValue', 'minOrderAmount', 'maxDiscount',
+          'applicableProductId', 'applicableCategory', 'usageLimit', 'perCustomerLimit',
+          'firstOrderOnly', 'usedCount', 'startsAt', 'expiresAt', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && isValidCoupon(incoming(), couponId)
+        && incoming().usedCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if canManageContent()
+        && isValidId(couponId)
+        && isValidCoupon(incoming(), couponId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'code', 'discountType', 'discountValue', 'minOrderAmount', 'maxDiscount',
+          'applicableProductId', 'applicableCategory', 'usageLimit', 'perCustomerLimit',
+          'firstOrderOnly', 'usedCount', 'startsAt', 'expiresAt', 'isActive', 'updatedAt'
+        ]);
+
+      allow delete: if canManageContent() && isValidId(couponId);
+    }
+
+    // =========================================================================
+    // COLLECTION: /cmsContent/{docId}
+    // =========================================================================
+    match /cmsContent/{docId} {
+      allow get: if isValidId(docId) && (existing().stage == 'published' || canManageContent());
+      allow list: if isAnyAdmin();
+
+      allow create: if canManageContent()
+        && isValidId(docId)
+        && incoming().keys().hasAll(['stage', 'updatedAt'])
+        && incoming().keys().hasOnly(['stage', 'heroTitle', 'heroSubtitle', 'announcementEnabled', 'announcementText', 'aboutHeading', 'aboutBody', 'updatedBy', 'updatedAt'])
+        && isValidCmsDocument(incoming())
+        && incoming().updatedAt == request.time;
+
+      allow update: if canManageContent()
+        && isValidId(docId)
+        && isValidCmsDocument(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['stage', 'heroTitle', 'heroSubtitle', 'announcementEnabled', 'announcementText', 'aboutHeading', 'aboutBody', 'updatedBy', 'updatedAt']);
+
+      allow delete: if isOwnerAdmin() && isValidId(docId);
+    }
+
+    // =========================================================================
+    // COLLECTION: /auditLogs/{logId} (Tamper-Resistant Append-Only)
+    // =========================================================================
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isAnyAdmin();
+      allow list: if isAnyAdmin();
+
+      allow create: if isAnyAdmin()
+        && isValidId(logId)
+        && incoming().keys().hasAll(['id', 'actorUid', 'actorEmail', 'action', 'details', 'createdAt'])
+        && incoming().keys().hasOnly(['id', 'actorUid', 'actorEmail', 'action', 'targetType', 'targetId', 'reason', 'details', 'createdAt'])
+        && isValidAuditLog(incoming(), logId)
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // COLLECTION: /adminNotifications/{notifId}
+    // =========================================================================
+    match /adminNotifications/{notifId} {
+      allow get: if isValidId(notifId) && isAnyAdmin();
+      allow list: if isAnyAdmin();
+
+      allow create: if isAnyAdmin()
+        && isValidId(notifId)
+        && incoming().keys().hasAll(['id', 'type', 'severity', 'title', 'message', 'read', 'createdAt'])
+        && incoming().keys().hasOnly(['id', 'type', 'severity', 'title', 'message', 'read', 'createdAt'])
+        && isValidNotification(incoming(), notifId)
+        && incoming().createdAt == request.time;
+
+      allow update: if isAnyAdmin()
+        && isValidId(notifId)
+        && isValidNotification(incoming(), notifId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+
+      allow delete: if isOwnerAdmin() && isValidId(notifId);
+    }
+
+    // =========================================================================
+    // COLLECTION: /newsletterSubscribers/{subId}
+    // =========================================================================
+    match /newsletterSubscribers/{subId} {
+      allow get: if isValidId(subId) && canManageContent();
+      allow list: if isAnyAdmin();
+
+      allow create: if isValidId(subId)
+        && incoming().keys().hasAll(['id', 'email', 'status', 'consentGiven', 'createdAt'])
+        && incoming().keys().hasOnly(['id', 'email', 'name', 'status', 'consentGiven', 'createdAt'])
+        && isValidNewsletterSubscriber(incoming(), subId)
+        && incoming().status == 'subscribed'
+        && incoming().createdAt == request.time;
+
+      allow update: if canManageContent()
+        && isValidId(subId)
+        && isValidNewsletterSubscriber(incoming(), subId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'status']);
+
+      allow delete: if isOwnerAdmin() && isValidId(subId);
+    }
+
+    // =========================================================================
+    // COLLECTION: /settings/{settingId} (Owner-Only Critical System Settings)
     // =========================================================================
     match /settings/{settingId} {
       allow get: if isValidId(settingId);
       allow list: if false;
 
-      allow create: if isAdmin()
+      allow create: if isOwnerAdmin()
         && isValidId(settingId)
-        && incoming().keys().hasOnly(['brandTagline', 'heroTitle', 'heroSubtitle', 'contactEmail', 'announcementEnabled', 'announcementText', 'updatedAt'])
+        && incoming().keys().hasOnly(['brandTagline', 'heroTitle', 'heroSubtitle', 'contactEmail', 'announcementEnabled', 'announcementText', 'maintenanceMode', 'updatedAt'])
         && isValidSiteSetting(incoming())
         && incoming().updatedAt == request.time;
 
-      allow update: if isAdmin()
+      allow update: if isOwnerAdmin()
         && isValidId(settingId)
         && isValidSiteSetting(incoming())
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['brandTagline', 'heroTitle', 'heroSubtitle', 'contactEmail', 'announcementEnabled', 'announcementText', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['brandTagline', 'heroTitle', 'heroSubtitle', 'contactEmail', 'announcementEnabled', 'announcementText', 'maintenanceMode', 'updatedAt']);
 
-      allow delete: if isAdmin() && isValidId(settingId);
+      allow delete: if isOwnerAdmin() && isValidId(settingId);
     }
   }
 }

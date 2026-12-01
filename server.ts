@@ -9,6 +9,8 @@ import multer from 'multer';
 import { jsPDF } from 'jspdf';
 import type { Request, Response, NextFunction } from 'express';
 import { LAUNCH_CATALOG_PRODUCTS } from './utils/launchCatalog.ts';
+import { hasAdminPermission, normalizeAdminRole, type AdminPermission } from './utils/adminPermissions.ts';
+import type { AdminRole } from './types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -41,6 +43,7 @@ const TOKEN_SECRET =
 
 interface DbStore {
   users: any[];
+  adminUsers: any[];
   products: any[];
   orders: any[];
   payments: any[];
@@ -51,6 +54,18 @@ interface DbStore {
   campaigns: any[];
   tickets: any[];
   processedWebhookEvents: string[];
+  webhookEvents: any[];
+  notifications: any[];
+  newsletterSubscribers: any[];
+  cms: {
+    draft: Record<string, any>;
+    published: Record<string, any>;
+    hasUnpublishedChanges: boolean;
+    publishedAt?: string;
+    publishedBy?: string;
+  };
+  fileLibraryMeta: Record<string, { category: string; uploadedBy?: string; originalName?: string }>;
+  operationalErrors: any[];
   settings: Record<string, any>;
   auditLogs: any[];
 }
@@ -276,12 +291,94 @@ function ensureLaunchProductPdfs(store: DbStore) {
   if (mutated) saveDb(store);
 }
 
+function defaultCmsContent() {
+  return {
+    heroEyebrow: 'NotesBazaar Digital Study Library',
+    heroTitle: 'Exam-Ready Digital Notes Built for Faster Revision',
+    heroSubtitle:
+      'Structured, concise, exam-oriented PDF study packs for SSC, UPSC, Railways, Banking, Computer Science, and State PSC aspirants.',
+    heroPrimaryCta: 'Explore Study Catalog',
+    heroSecondaryCta: 'Try Free Starter Packs',
+    announcementEnabled: true,
+    announcementText: 'Static GK 2026 (170+ Pages) at ₹99 + 2 Free Starter Packs available now',
+    announcementLink: '/shop',
+    featuredSectionTitle: 'Featured Exam Study Packs',
+    featuredSectionSubtitle: 'Handpicked, exam-focused PDF notes designed for quick retention and revision.',
+    bestsellerSectionTitle: 'Most Popular Bestsellers',
+    latestSectionTitle: 'Latest Releases & Editions',
+    collectionsHeading: 'Browse by Exam & Subject Collection',
+    aboutHeading: 'Built for Focused, Clutter-Free Exam Preparation',
+    aboutBody:
+      'NotesBazaar creates concise, syllabus-aligned digital notes, revision handbooks, and formula sheets for serious competitive exam and university learners across India.',
+    termsContent:
+      'All digital study packs purchased on NotesBazaar are licensed for personal study use only. Unauthorized redistribution or resale is prohibited.',
+    privacyContent:
+      'We collect only the account and billing information necessary to verify orders, unlock your digital library, and provide customer support.',
+    refundPolicyContent:
+      'Because digital study materials are delivered instantly upon verified Razorpay payment, refunds are evaluated for duplicate charges or verified technical delivery issues.',
+    supportEmail: process.env.ADMIN_EMAIL || 'support@notesbazaar.co',
+    supportPhone: '',
+    whatsappUrl: '',
+    officeAddress: 'India (Digital-First Publishing Studio)',
+    socialLinks: {
+      youtube: '',
+      telegram: '',
+      instagram: '',
+      twitter: '',
+    },
+    footerLinks: [
+      { label: 'All Study Notes', url: '/shop' },
+      { label: 'About NotesBazaar', url: '/about' },
+      { label: 'Contact & Support', url: '/contact' },
+      { label: 'Privacy Policy', url: '/privacy' },
+      { label: 'Terms of Use', url: '/terms' },
+    ],
+    faqs: [
+      {
+        id: 'faq-1',
+        question: 'How do I access my PDF notes after payment?',
+        answer: 'Once Razorpay verifies your payment, your study pack unlocks immediately in My Library and on the Thank You confirmation screen.',
+      },
+      {
+        id: 'faq-2',
+        question: 'Can I preview notes before buying?',
+        answer: 'Yes. Every paid study pack includes a free 2-page sample PDF preview directly on the product page.',
+      },
+      {
+        id: 'faq-3',
+        question: 'Are updates included if a study pack file is refreshed?',
+        answer: 'Yes. Whenever NotesBazaar publishes a revised edition file for a product you own, your existing library entitlement continues to work.',
+      },
+    ],
+    updatedAt: new Date().toISOString(),
+    updatedBy: 'system',
+  };
+}
+
 function defaultSeedDatabase(): DbStore {
   const now = new Date().toISOString();
+  const baseCms = defaultCmsContent();
   return {
     users: [],
+    adminUsers: [
+      {
+        uid: 'founder_owner_primary',
+        email: 'yugalofficial63@gmail.com',
+        displayName: 'Yugal (Founder & Owner)',
+        role: 'owner',
+        status: 'active',
+        isFounder: true,
+        invitedBy: 'system',
+        createdAt: now,
+        updatedAt: now,
+      },
+    ],
     products: LAUNCH_CATALOG_PRODUCTS.map((p) => ({
       ...p,
+      slug: p.id.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      status: 'published',
+      tags: (p.examSuitability || []).slice(0, 5),
+      collections: p.isBestseller ? ['Bestsellers', 'Featured'] : ['Latest Uploads'],
       driveFileId: '',
       isArchived: false,
       updatedAt: now,
@@ -300,28 +397,61 @@ function defaultSeedDatabase(): DbStore {
         minOrderAmount: 99,
         maxDiscount: 100,
         applicableProductId: 'ALL',
+        applicableCategory: 'ALL',
         usageLimit: 500,
+        perCustomerLimit: 1,
+        firstOrderOnly: false,
         usedCount: 0,
+        startsAt: '',
         expiresAt: '',
         isActive: true,
         createdAt: now,
+        updatedAt: now,
       },
     ],
     campaigns: [],
     tickets: [],
     processedWebhookEvents: [],
+    webhookEvents: [],
+    notifications: [],
+    newsletterSubscribers: [],
+    cms: {
+      draft: baseCms,
+      published: { ...baseCms },
+      hasUnpublishedChanges: false,
+      publishedAt: now,
+      publishedBy: 'system',
+    },
+    fileLibraryMeta: {},
+    operationalErrors: [],
     settings: {
       business_name: 'NotesBazaar',
       brand_tagline: 'Your Success Partner',
-      hero_title: 'Exam-Ready Digital Notes Built for Faster Revision',
-      hero_subtitle:
-        'Structured, concise, exam-oriented PDF study packs for SSC, UPSC, Railways, Banking, Computer Science, and State PSC aspirants.',
+      currency: 'INR',
+      tax_gst_number: '',
+      tax_rate_percent: 0,
+      invoice_prefix: 'NB-INV',
+      hero_title: baseCms.heroTitle,
+      hero_subtitle: baseCms.heroSubtitle,
       contact_email: process.env.ADMIN_EMAIL || 'support@notesbazaar.co',
+      support_email: process.env.ADMIN_EMAIL || 'support@notesbazaar.co',
       website_url: process.env.APP_URL || 'http://localhost:3000',
       download_limit_default: 5,
+      download_link_expiry_hours: 72,
+      max_upload_size_mb: 50,
+      default_product_status: 'draft',
+      maintenance_mode: false,
+      maintenance_message: 'NotesBazaar is undergoing brief scheduled maintenance. We will be back shortly.',
+      allow_guest_checkout: true,
+      notify_on_new_order: true,
+      notify_on_payment_fail: true,
+      notify_on_new_ticket: true,
+      seo_default_title: 'NotesBazaar — Exam-Ready Digital Study Notes & PDFs',
+      seo_default_description:
+        'Download structured, concise, exam-oriented PDF study packs for SSC, UPSC, Railways, Banking, Computer Science, and State PSC exams.',
       enable_razorpay: true,
       announcement_enabled: true,
-      announcement_text: 'Static GK 2026 (170+ Pages) at ₹99 + 2 Free Starter Packs available now',
+      announcement_text: baseCms.announcementText,
     },
     auditLogs: [],
   };
@@ -330,15 +460,28 @@ function defaultSeedDatabase(): DbStore {
 function loadDb(): DbStore {
   ensureDirs();
   let store: DbStore;
+  const defaults = defaultSeedDatabase();
   try {
     if (fs.existsSync(DB_FILE)) {
       const parsed = JSON.parse(fs.readFileSync(DB_FILE, 'utf-8'));
-      store = { ...defaultSeedDatabase(), ...parsed, processedWebhookEvents: Array.isArray(parsed.processedWebhookEvents) ? parsed.processedWebhookEvents : [] };
+      store = {
+        ...defaults,
+        ...parsed,
+        adminUsers: Array.isArray(parsed.adminUsers) && parsed.adminUsers.length > 0 ? parsed.adminUsers : defaults.adminUsers,
+        processedWebhookEvents: Array.isArray(parsed.processedWebhookEvents) ? parsed.processedWebhookEvents : [],
+        webhookEvents: Array.isArray(parsed.webhookEvents) ? parsed.webhookEvents : [],
+        notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
+        newsletterSubscribers: Array.isArray(parsed.newsletterSubscribers) ? parsed.newsletterSubscribers : [],
+        cms: parsed.cms?.published ? parsed.cms : defaults.cms,
+        fileLibraryMeta: parsed.fileLibraryMeta && typeof parsed.fileLibraryMeta === 'object' ? parsed.fileLibraryMeta : {},
+        operationalErrors: Array.isArray(parsed.operationalErrors) ? parsed.operationalErrors : [],
+        settings: { ...defaults.settings, ...(parsed.settings || {}) },
+      };
       ensureLaunchProductPdfs(store);
       return store;
     }
   } catch {}
-  store = defaultSeedDatabase();
+  store = defaults;
   saveDb(store);
   ensureLaunchProductPdfs(store);
   return store;
@@ -444,39 +587,115 @@ function genId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 }
 
-function logAudit(actorEmail: string, action: string, details: any) {
+function logAudit(
+  actorEmail: string,
+  action: string,
+  details: any,
+  meta?: {
+    actorRole?: AdminRole | 'system' | 'customer';
+    targetType?: string;
+    targetId?: string;
+    previousValue?: string;
+    newValue?: string;
+    reason?: string;
+  }
+) {
   db.auditLogs.push({
     id: genId('LOG'),
     userEmail: actorEmail,
+    actorRole: meta?.actorRole || (FOUNDER_ADMINS.includes(actorEmail.toLowerCase()) ? 'owner' : 'system'),
     action,
+    targetType: meta?.targetType || '',
+    targetId: meta?.targetId || '',
+    previousValue: meta?.previousValue || '',
+    newValue: meta?.newValue || '',
+    reason: meta?.reason || '',
     details: typeof details === 'string' ? details : JSON.stringify(details),
     createdAt: new Date().toISOString(),
   });
-  if (db.auditLogs.length > 500) db.auditLogs = db.auditLogs.slice(-500);
+  if (db.auditLogs.length > 1500) db.auditLogs = db.auditLogs.slice(-1500);
+}
+
+function pushNotification(
+  type: 'order_paid' | 'payment_failed' | 'refund' | 'new_customer' | 'upload_error' | 'webhook_error' | 'support_ticket' | 'system',
+  severity: 'info' | 'success' | 'warning' | 'error',
+  title: string,
+  message: string,
+  relatedId?: string,
+  module?: string
+) {
+  db.notifications.unshift({
+    id: genId('NTF'),
+    type,
+    severity,
+    title,
+    message,
+    relatedId: relatedId || '',
+    module: module || 'overview',
+    read: false,
+    createdAt: new Date().toISOString(),
+  });
+  if (db.notifications.length > 300) db.notifications = db.notifications.slice(0, 300);
+}
+
+function recordOperationalError(source: string, message: string) {
+  db.operationalErrors.unshift({
+    id: genId('ERR'),
+    source,
+    message: String(message || '').slice(0, 500),
+    createdAt: new Date().toISOString(),
+  });
+  if (db.operationalErrors.length > 200) db.operationalErrors = db.operationalErrors.slice(0, 200);
+}
+
+function resolveUserAdminRole(email: string, uid?: string): AdminRole | null {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail) return null;
+  if (FOUNDER_ADMINS.includes(cleanEmail)) return 'owner';
+  const rec = db.adminUsers.find(
+    (a) =>
+      a.status !== 'disabled' &&
+      ((uid && a.uid === uid) || String(a.email || '').trim().toLowerCase() === cleanEmail)
+  );
+  if (rec) return normalizeAdminRole(rec.role);
+  return null;
 }
 
 function serializeUser(u: any) {
+  const cleanEmail = String(u.email || '').toLowerCase();
   const purchasedNotes = Array.from(
     new Set(
       db.entitlements
-        .filter((e) => e.userEmail.toLowerCase() === u.email.toLowerCase() && e.status === 'active')
+        .filter((e) => e.userEmail.toLowerCase() === cleanEmail && e.status === 'active')
         .map((e) => e.productId)
     )
   );
-  const isAdmin = FOUNDER_ADMINS.includes(u.email.toLowerCase()) || u.role === 'admin';
+  const paidOrders = db.orders.filter(
+    (o) => String(o.user_email || '').toLowerCase() === cleanEmail && o.status === 'paid'
+  );
+  const totalSpentInr = paidOrders.reduce((sum, o) => sum + Number(o.amount || 0), 0);
+  const lastOrderAt = paidOrders.length > 0 ? paidOrders[paidOrders.length - 1].created_at : undefined;
+  const adminRole = resolveUserAdminRole(cleanEmail, u.uid) || (u.role === 'admin' ? 'owner' : null);
+
   return {
     uid: u.uid,
     email: u.email,
     displayName: u.displayName,
-    role: isAdmin ? 'admin' : 'user',
+    role: adminRole ? 'admin' : 'user',
+    ...(adminRole ? { adminRole } : {}),
     status: u.status || 'active',
     emailVerified: Boolean(u.emailVerified),
     purchasedNotes,
+    verifiedOrderCount: paidOrders.length,
+    totalSpentInr,
+    lastOrderAt,
+    internalNotes: u.internalNotes || '',
     membershipType: u.membershipType || 'none',
     membershipExpiry: u.membershipExpiry,
     referralCode: u.referralCode,
     phone: u.phone || '',
     createdAt: u.createdAt,
+    updatedAt: u.updatedAt,
   };
 }
 
@@ -597,11 +816,31 @@ async function requireAuthUser(sessionToken: string, bearerToken?: string) {
   return user;
 }
 
-async function requireAuthAdmin(sessionToken: string, bearerToken?: string) {
+async function requireAuthAdmin(sessionToken: string, bearerToken?: string): Promise<any & { adminRole: AdminRole }> {
   const user = await requireAuthUser(sessionToken, bearerToken);
-  const isAdmin = (FOUNDER_ADMINS.includes(user.email.toLowerCase()) || user.role === 'admin') && Boolean(user.emailVerified !== false);
-  if (!isAdmin) throw new Error('Administrator privileges required.');
-  return user;
+  const resolvedRole = resolveUserAdminRole(user.email, user.uid) || (user.role === 'admin' ? 'owner' : null);
+  const isAdmin = Boolean(resolvedRole) && Boolean(user.emailVerified !== false);
+  if (!isAdmin || !resolvedRole) throw new Error('Administrator privileges required.');
+  const adminRec = db.adminUsers.find((a) => String(a.email || '').toLowerCase() === String(user.email || '').toLowerCase());
+  if (adminRec) {
+    if (adminRec.status === 'disabled' && !FOUNDER_ADMINS.includes(String(user.email || '').toLowerCase())) {
+      throw new Error('This administrator account has been disabled.');
+    }
+    adminRec.lastActiveAt = new Date().toISOString();
+  }
+  return { ...user, adminRole: resolvedRole };
+}
+
+async function requireAdminPermission(
+  sessionToken: string,
+  bearerToken: string | undefined,
+  permission: AdminPermission
+): Promise<any & { adminRole: AdminRole }> {
+  const admin = await requireAuthAdmin(sessionToken, bearerToken);
+  if (!hasAdminPermission(admin.adminRole, permission)) {
+    throw new Error(`Insufficient role permissions (${admin.adminRole}) for action: ${permission}.`);
+  }
+  return admin;
 }
 
 function requireUser(token: string) {
@@ -612,23 +851,21 @@ function requireUser(token: string) {
   return user;
 }
 
-function requireAdmin(token: string) {
-  const user = requireUser(token);
-  const isAdmin = FOUNDER_ADMINS.includes(user.email.toLowerCase()) || user.role === 'admin';
-  if (!isAdmin) throw new Error('Administrator privileges required.');
-  return user;
-}
-
 function computeAuthoritativePricing(
   productId: string,
   couponCode?: string,
   planId?: 'standard' | 'pro_bundle',
-  tipAmount?: number
+  tipAmount?: number,
+  customerEmail?: string
 ) {
   const canonicalId = resolveProductAlias(productId);
   const prod = db.products.find((p) => p.id === canonicalId || p.id === productId);
   if (!prod) throw new Error('Product not found in catalog.');
-  if (prod.isArchived || prod.isEnabled === false) throw new Error('This product is currently unavailable.');
+  const nowMs = Date.now();
+  const isScheduledFuture = prod.status === 'scheduled' && prod.publishAt && new Date(prod.publishAt).getTime() > nowMs;
+  if (prod.isArchived || prod.isEnabled === false || prod.status === 'draft' || prod.status === 'archived' || isScheduledFuture) {
+    throw new Error('This product is currently unavailable.');
+  }
 
   const resolvedPlan: 'standard' | 'pro_bundle' = planId === 'pro_bundle' ? 'pro_bundle' : 'standard';
   const basePrice = Math.max(0, Math.round(Number(prod.price || 0))) + (resolvedPlan === 'pro_bundle' ? 99 : 0);
@@ -641,10 +878,13 @@ function computeAuthoritativePricing(
     const coupon = db.coupons.find((c) => c.code.toUpperCase() === clean);
     if (!coupon) throw new Error('Invalid or expired coupon code.');
     if (!coupon.isActive) throw new Error('This coupon code is inactive.');
-    if (coupon.expiresAt && new Date(coupon.expiresAt).getTime() < Date.now()) {
+    if (coupon.startsAt && new Date(coupon.startsAt).getTime() > nowMs) {
+      throw new Error('This coupon promotion has not started yet.');
+    }
+    if (coupon.expiresAt && new Date(coupon.expiresAt).getTime() < nowMs) {
       throw new Error('This coupon code has expired.');
     }
-    if (coupon.usageLimit > 0 && coupon.usedCount >= coupon.usageLimit) {
+    if (coupon.usageLimit > 0 && Number(coupon.usedCount || 0) >= Number(coupon.usageLimit)) {
       throw new Error('Coupon redemption limit reached.');
     }
     if (coupon.minOrderAmount > 0 && basePrice < coupon.minOrderAmount) {
@@ -656,6 +896,34 @@ function computeAuthoritativePricing(
       resolveProductAlias(coupon.applicableProductId) !== canonicalId
     ) {
       throw new Error('This coupon does not apply to the selected product.');
+    }
+    if (
+      coupon.applicableCategory &&
+      coupon.applicableCategory !== 'ALL' &&
+      String(prod.category || '').toLowerCase() !== String(coupon.applicableCategory).toLowerCase()
+    ) {
+      throw new Error(`This coupon applies only to ${coupon.applicableCategory} study packs.`);
+    }
+
+    const cleanCustomer = String(customerEmail || '').trim().toLowerCase();
+    if (cleanCustomer) {
+      if (coupon.firstOrderOnly) {
+        const priorPaid = db.orders.some(
+          (o) => String(o.user_email || '').toLowerCase() === cleanCustomer && o.status === 'paid'
+        );
+        if (priorPaid) throw new Error('This coupon is valid for first-time buyers only.');
+      }
+      if (coupon.perCustomerLimit && Number(coupon.perCustomerLimit) > 0) {
+        const customerUses = db.orders.filter(
+          (o) =>
+            String(o.user_email || '').toLowerCase() === cleanCustomer &&
+            o.status === 'paid' &&
+            String(o.coupon_code || '').toUpperCase() === clean
+        ).length;
+        if (customerUses >= Number(coupon.perCustomerLimit)) {
+          throw new Error(`You have already reached the usage limit (${coupon.perCustomerLimit}) for this coupon.`);
+        }
+      }
     }
 
     if (coupon.discountType === 'percent') {
@@ -724,10 +992,212 @@ function buildHealthStatus() {
     missingTabs: [],
     razorpayConfigured: rzp.liveReady,
     razorpayMode: rzp.mode,
+    razorpayWebhookConfigured: Boolean(rzp.webhookSecret),
     flagshipProductReady: Boolean(flagship),
     flagshipPdfAttached: Boolean(flagship && flagship.fileStatus === 'ready'),
     checkedAt: new Date().toISOString(),
   };
+}
+
+function getDirStats(dirPath: string): { count: number; bytes: number } {
+  ensureDirs();
+  try {
+    const entries = fs.readdirSync(dirPath);
+    let count = 0;
+    let bytes = 0;
+    for (const name of entries) {
+      const full = path.join(dirPath, name);
+      const st = fs.statSync(full);
+      if (st.isFile()) {
+        count += 1;
+        bytes += st.size;
+      }
+    }
+    return { count, bytes };
+  } catch {
+    return { count: 0, bytes: 0 };
+  }
+}
+
+function scanAllDigitalFiles() {
+  ensureDirs();
+  const assets: any[] = [];
+  const folders: Array<{
+    key: 'private_vault' | 'public_samples' | 'public_covers';
+    dir: string;
+    isPrivate: boolean;
+  }> = [
+    { key: 'private_vault', dir: PRIVATE_PDF_DIR, isPrivate: true },
+    { key: 'public_samples', dir: PUBLIC_SAMPLES_DIR, isPrivate: false },
+    { key: 'public_covers', dir: PUBLIC_COVERS_DIR, isPrivate: false },
+  ];
+
+  for (const f of folders) {
+    let entries: string[] = [];
+    try {
+      entries = fs.readdirSync(f.dir);
+    } catch {
+      entries = [];
+    }
+    for (const storedName of entries) {
+      const fullPath = path.join(f.dir, storedName);
+      let st: fs.Stats;
+      try {
+        st = fs.statSync(fullPath);
+        if (!st.isFile()) continue;
+      } catch {
+        continue;
+      }
+      const ext = path.extname(storedName).replace('.', '').toUpperCase() || 'FILE';
+      const linked = db.products.filter((prod) => {
+        if (f.key === 'private_vault') {
+          const inVersions = Array.isArray(prod.fileVersions) && prod.fileVersions.some((v: any) => v.storedName === storedName);
+          return prod.localPdfFile === storedName || inVersions;
+        }
+        if (f.key === 'public_samples') {
+          const safeId = String(prod.id || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+          return storedName === `${safeId}_sample.pdf`;
+        }
+        if (f.key === 'public_covers') {
+          const url = `/api/covers/${encodeURIComponent(storedName)}`;
+          return Array.isArray(prod.previewImages) && prod.previewImages.some((u: string) => u.includes(storedName) || u === url);
+        }
+        return false;
+      });
+      const metaKey = `${f.key}/${storedName}`;
+      const meta = db.fileLibraryMeta[metaKey];
+      const previewUrl =
+        f.key === 'public_covers'
+          ? `/api/covers/${encodeURIComponent(storedName)}`
+          : `/api/admin/files/preview/${f.key}/${encodeURIComponent(storedName)}`;
+      assets.push({
+        id: metaKey,
+        storedName,
+        fileName: meta?.originalName || linked[0]?.fileName || storedName,
+        folder: f.key,
+        category: meta?.category || linked[0]?.category || (f.key === 'public_covers' ? 'Cover Images' : f.key === 'public_samples' ? 'Free Samples' : 'Private Vault'),
+        fileType: ext,
+        sizeBytes: st.size,
+        sizeLabel: formatByteSize(st.size),
+        isPrivate: f.isPrivate,
+        linkedProductIds: linked.map((p) => p.id),
+        linkedProductTitles: linked.map((p) => p.title),
+        isUnused: linked.length === 0,
+        previewUrl,
+        uploadedBy: meta?.uploadedBy || 'system',
+        updatedAt: st.mtime.toISOString(),
+      });
+    }
+  }
+  return assets.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+}
+
+async function executeLegitimateOrderRefund(order: any, reason: string, admin: any) {
+  const cleanReason = String(reason || '').trim().slice(0, 300);
+  if (!cleanReason) throw new Error('A clear refund reason is required for audit compliance.');
+  if (order.status === 'refunded') throw new Error('This order has already been refunded.');
+  if (order.status !== 'paid') throw new Error('Only verified paid orders can be refunded.');
+
+  const now = new Date().toISOString();
+  const prevStatus = order.status;
+
+  if (Number(order.amount || 0) === 0 || String(order.payment_id || '').startsWith('FREE-')) {
+    order.status = 'refunded';
+    order.delivery_status = 'revoked';
+    order.refund_status = 'processed';
+    order.refund_id = genId('RFND-FREE');
+    order.refund_reason = cleanReason;
+    order.refund_amount = 0;
+    order.refunded_at = now;
+    order.updated_at = now;
+    order.audit_history = [
+      ...(Array.isArray(order.audit_history) ? order.audit_history : []),
+      { timestamp: now, actor: admin.email, action: 'FREE_ORDER_REVOKED', fromStatus: prevStatus, toStatus: 'refunded', reason: cleanReason },
+    ];
+    const ent = db.entitlements.find((e) => e.orderId === order.id && e.status === 'active');
+    if (ent) ent.status = 'revoked';
+    logAudit(admin.email, 'ORDER_REFUNDED', `Free order ${order.id} revoked`, {
+      actorRole: admin.adminRole,
+      targetType: 'order',
+      targetId: order.id,
+      previousValue: prevStatus,
+      newValue: 'refunded',
+      reason: cleanReason,
+    });
+    saveDb(db);
+    return { orderId: order.id, refundId: order.refund_id, refundStatus: 'processed', mode: 'free_revocation' };
+  }
+
+  // PAID ORDER: Must execute real Razorpay Refund API — never fabricate a Razorpay refund
+  const cfg = getRazorpayConfig();
+  if (!cfg.liveReady || !cfg.keyId || !cfg.keySecret) {
+    throw new Error(
+      'RAZORPAY_NOT_CONFIGURED: Configure RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in server environment variables to process real Razorpay refunds. NotesBazaar never simulates refunds.'
+    );
+  }
+  if (!order.payment_id || !String(order.payment_id).startsWith('pay_')) {
+    throw new Error('Order does not contain a valid Razorpay payment ID (pay_...) required by Razorpay Refunds API.');
+  }
+
+  const authHeader = Buffer.from(`${cfg.keyId}:${cfg.keySecret}`).toString('base64');
+  const rzpResp = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(order.payment_id)}/refund`, {
+    method: 'POST',
+    headers: { Authorization: `Basic ${authHeader}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      amount: Math.round(Number(order.amount || 0) * 100),
+      speed: 'normal',
+      notes: {
+        orderId: order.id,
+        reason: cleanReason,
+        initiatedBy: admin.email,
+      },
+    }),
+  });
+  const rzpData = await rzpResp.json().catch(() => ({}));
+  if (!rzpResp.ok || !rzpData?.id) {
+    const errMsg = rzpData?.error?.description || `Razorpay Refund API rejected the request (HTTP ${rzpResp.status}).`;
+    recordOperationalError('razorpay_refund', `${order.id}: ${errMsg}`);
+    saveDb(db);
+    throw new Error(errMsg);
+  }
+
+  const rzpRefundId = String(rzpData.id);
+  const rzpRefundStatus: 'requested' | 'processed' = rzpData.status === 'processed' ? 'processed' : 'requested';
+
+  order.status = 'refunded';
+  order.delivery_status = 'revoked';
+  order.refund_status = rzpRefundStatus;
+  order.refund_id = rzpRefundId;
+  order.refund_reason = cleanReason;
+  order.refund_amount = Number(order.amount || 0);
+  order.refunded_at = now;
+  order.updated_at = now;
+  order.audit_history = [
+    ...(Array.isArray(order.audit_history) ? order.audit_history : []),
+    { timestamp: now, actor: admin.email, action: 'RAZORPAY_REFUND_INITIATED', fromStatus: prevStatus, toStatus: 'refunded', reason: `${cleanReason} (Razorpay: ${rzpRefundId}, ${rzpRefundStatus})` },
+  ];
+
+  const ent = db.entitlements.find((e) => e.orderId === order.id && e.status === 'active');
+  if (ent) ent.status = 'revoked';
+
+  pushNotification(
+    'refund',
+    'warning',
+    `Refund ${rzpRefundStatus === 'processed' ? 'Completed' : 'Requested'}: ₹${order.amount}`,
+    `Order ${order.id} (${order.user_email}) refunded via Razorpay (${rzpRefundId}). Reason: ${cleanReason}`,
+    order.id,
+    'orders'
+  );
+  logAudit(admin.email, 'ORDER_REFUNDED', `Order ${order.id} refunded via Razorpay (${rzpRefundId}, status=${rzpRefundStatus})`, {
+    actorRole: admin.adminRole,
+    targetType: 'order',
+    targetId: order.id,
+    previousValue: prevStatus,
+    newValue: `refunded (${rzpRefundStatus})`,
+    reason: cleanReason,
+  });
+  saveDb(db);
+  return { orderId: order.id, refundId: rzpRefundId, refundStatus: rzpRefundStatus, razorpayResponse: rzpData };
 }
 
 async function handleUnifiedAction(action: string, token: string, payload: Record<string, any>, bearerToken = '') {
@@ -742,8 +1212,14 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
 
     case 'getProducts': {
       const includeDisabled = Boolean(p.includeDisabled);
+      const nowMs = Date.now();
       const products = db.products
-        .filter((prod) => includeDisabled || (!prod.isArchived && prod.isEnabled !== false))
+        .filter((prod) => {
+          if (includeDisabled) return true;
+          if (prod.isArchived || prod.isEnabled === false || prod.status === 'draft' || prod.status === 'archived') return false;
+          if (prod.status === 'scheduled' && prod.publishAt && new Date(prod.publishAt).getTime() > nowMs) return false;
+          return true;
+        })
         .map((prod) => ({ ...prod, fileUrl: '' }));
       return { message: 'Products loaded.', data: { products } };
     }
@@ -1395,6 +1871,9 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
         name,
         email,
         category: String(p.category || 'general'),
+        priority: p.category === 'payment' ? 'high' : 'medium',
+        assignedAdmin: '',
+        internalNotes: '',
         orderId: String(p.orderId || ''),
         subject,
         message,
@@ -1404,7 +1883,8 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
         updated_at: new Date().toISOString(),
       };
       db.tickets.push(ticket);
-      logAudit(email, 'SUPPORT_TICKET_CREATED', subject);
+      pushNotification('support_ticket', ticket.priority === 'high' ? 'warning' : 'info', `New Support Ticket: ${subject}`, `From ${name} (${email})`, ticket.id, 'support');
+      logAudit(email, 'SUPPORT_TICKET_CREATED', subject, { actorRole: 'customer', targetType: 'ticket', targetId: ticket.id });
       saveDb(db);
       return { message: 'Support ticket submitted.', data: { ticket } };
     }
@@ -1472,17 +1952,17 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
     }
 
     // =========================================================================
-    // Admin Actions (Accepts verified Firebase Admin ID token OR Admin session token)
+    // Admin Actions (Enforces verified Firebase Admin OR Session Token + 5-Role RBAC)
     // =========================================================================
     case 'getAdminDashboard': {
-      await requireAuthAdmin(token, bearerToken);
+      const admin = await requireAdminPermission(token, bearerToken, 'overview:view');
       let grossSales = 0;
       let refundedAmount = 0;
       let paidOrders = 0;
       let pendingOrders = 0;
       let failedOrders = 0;
       let refundedOrders = 0;
-      const salesByDay: Record<string, number> = {};
+      const salesByDay: Record<string, { revenue: number; orders: number }> = {};
       const productRevenue: Record<string, number> = {};
 
       for (const o of db.orders) {
@@ -1490,7 +1970,9 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
           paidOrders++;
           grossSales += Number(o.amount || 0);
           const day = String(o.created_at || '').slice(0, 10) || 'Today';
-          salesByDay[day] = (salesByDay[day] || 0) + Number(o.amount || 0);
+          if (!salesByDay[day]) salesByDay[day] = { revenue: 0, orders: 0 };
+          salesByDay[day].revenue += Number(o.amount || 0);
+          salesByDay[day].orders += 1;
           productRevenue[o.product_id] = (productRevenue[o.product_id] || 0) + Number(o.amount || 0);
         } else if (o.status === 'pending') pendingOrders++;
         else if (o.status === 'failed') failedOrders++;
@@ -1502,12 +1984,22 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
 
       const dailySeries = Object.keys(salesByDay)
         .sort()
-        .slice(-14)
-        .map((date) => ({ date, revenue: salesByDay[date] }));
+        .slice(-30)
+        .map((date) => ({ date, revenue: salesByDay[date].revenue, orders: salesByDay[date].orders }));
+
+      const activeProducts = db.products.filter((pr) => !pr.isArchived && pr.status !== 'archived');
+      const publishedProducts = activeProducts.filter((pr) => pr.isEnabled !== false && pr.status !== 'draft').length;
+      const draftProducts = activeProducts.filter((pr) => pr.isEnabled === false || pr.status === 'draft').length;
+      const freeDownloads = db.downloads.filter((d) => d.orderId === 'FREE' || String(d.orderId || '').startsWith('ORD-FREE')).length;
+      const paidMonetaryOrders = db.orders.filter((o) => o.status === 'paid' && Number(o.amount || 0) > 0);
+      const averageOrderValue = paidMonetaryOrders.length > 0 ? Math.round(grossSales / paidMonetaryOrders.length) : 0;
+      const checkoutConversionRate = db.orders.length > 0 ? Math.round((paidOrders / db.orders.length) * 1000) / 10 : null;
+      const rzp = getRazorpayConfig();
 
       return {
         message: 'Admin dashboard loaded.',
         data: {
+          adminRole: admin.adminRole,
           metrics: {
             grossSales,
             netSales: Math.max(0, grossSales - refundedAmount),
@@ -1518,41 +2010,67 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
             failedOrders,
             refundedOrders,
             totalCustomers: db.users.length,
-            totalProducts: db.products.filter((pr) => !pr.isArchived).length,
+            totalProducts: activeProducts.length,
+            publishedProducts,
+            draftProducts,
+            freeDownloads,
             totalDownloads: db.downloads.length,
             openTickets: db.tickets.filter((t) => t.status !== 'resolved').length,
+            averageOrderValue,
+            checkoutConversionRate,
           },
           dailySeries,
           productRevenue,
           products: db.products,
           orders: [...db.orders].reverse(),
           payments: [...db.payments].reverse(),
+          webhookEvents: [...db.webhookEvents].slice(0, 100),
           customers: db.users.map(serializeUser),
           coupons: db.coupons,
           campaigns: db.campaigns,
           tickets: [...db.tickets].reverse(),
-          auditLogs: [...db.auditLogs].slice(-50).reverse(),
+          auditLogs: [...db.auditLogs].slice(-200).reverse(),
+          notifications: [...db.notifications].slice(0, 100),
+          adminUsers: hasAdminPermission(admin.adminRole, 'team:manage') ? db.adminUsers : [],
+          newsletterSubscribers: db.newsletterSubscribers,
+          cms: db.cms,
+          settings: {
+            ...db.settings,
+            razorpay_key: rzp.keyId,
+            razorpay_mode: rzp.mode,
+            razorpay_configured: rzp.liveReady,
+            razorpay_webhook_configured: Boolean(rzp.webhookSecret),
+          },
           setup: buildHealthStatus(),
         },
       };
     }
 
     case 'adminSaveProduct': {
-      const admin = requireAdmin(token);
+      const admin = await requireAdminPermission(token, bearerToken, 'products:write');
       const id = String(p.id || p.productId || '').trim() || genId('NB');
       const title = String(p.title || '').trim();
       if (!title) throw new Error('Product title is required.');
       const now = new Date().toISOString();
       const idx = db.products.findIndex((pr) => pr.id === id);
       const existing = idx >= 0 ? db.products[idx] : null;
+      const status =
+        p.status === 'draft' || p.status === 'scheduled' || p.status === 'archived' || p.status === 'published'
+          ? p.status
+          : p.isArchived
+            ? 'archived'
+            : p.isEnabled === false
+              ? 'draft'
+              : existing?.status || 'published';
 
       const updated = {
         ...(existing || {}),
         id,
+        slug: String(p.slug || existing?.slug || title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')).slice(0, 120),
         title,
         category: String(p.category || existing?.category || 'General'),
         examType: String(p.examType || existing?.examType || 'SSC'),
-        productType: String(p.productType || 'Digital PDF'),
+        productType: String(p.productType || existing?.productType || 'Digital PDF'),
         price: Math.max(0, Math.round(Number(p.price ?? existing?.price ?? 99))),
         originalPrice: Math.max(0, Math.round(Number(p.originalPrice ?? existing?.originalPrice ?? 0))) || undefined,
         currency: 'INR',
@@ -1561,14 +2079,21 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
         updatedLabel: String(p.updatedLabel ?? existing?.updatedLabel ?? ''),
         examSuitability: Array.isArray(p.examSuitability) ? p.examSuitability : existing?.examSuitability || [],
         keyTopics: Array.isArray(p.keyTopics) ? p.keyTopics : existing?.keyTopics || [],
+        tags: Array.isArray(p.tags) ? p.tags : existing?.tags || [],
+        collections: Array.isArray(p.collections) ? p.collections : existing?.collections || [],
         previewImages: Array.isArray(p.previewImages) ? p.previewImages : existing?.previewImages || [],
+        seoTitle: String(p.seoTitle ?? existing?.seoTitle ?? '').slice(0, 160),
+        metaDescription: String(p.metaDescription ?? existing?.metaDescription ?? '').slice(0, 320),
+        status,
+        publishAt: String(p.publishAt ?? existing?.publishAt ?? ''),
         driveFileId: p.driveFileId !== undefined ? String(p.driveFileId) : existing?.driveFileId || '',
         fileName: String(p.fileName || existing?.fileName || `${id}.pdf`),
         fileSizeLabel: String(p.fileSizeLabel || existing?.fileSizeLabel || 'Awaiting PDF upload'),
         fileStatus: existing?.localPdfFile || p.driveFileId ? 'ready' : existing?.fileStatus || 'file_pending',
-        isEnabled: p.isEnabled !== undefined ? Boolean(p.isEnabled) : existing?.isEnabled ?? true,
-        isBestseller: p.isBestseller !== undefined ? Boolean(p.isBestseller) : Boolean(existing?.isBestseller),
-        isArchived: p.isArchived !== undefined ? Boolean(p.isArchived) : Boolean(existing?.isArchived),
+        isEnabled: status === 'published' || status === 'scheduled',
+        isFeatured: p.isFeatured !== undefined ? Boolean(p.isFeatured) : p.isBestseller !== undefined ? Boolean(p.isBestseller) : Boolean(existing?.isFeatured ?? existing?.isBestseller),
+        isBestseller: p.isBestseller !== undefined ? Boolean(p.isBestseller) : p.isFeatured !== undefined ? Boolean(p.isFeatured) : Boolean(existing?.isBestseller),
+        isArchived: status === 'archived',
         downloadLimit: Math.max(1, Math.round(Number(p.downloadLimit ?? existing?.downloadLimit ?? 5))),
         rating: existing?.rating || 0,
         reviewsCount: existing?.reviewsCount || 0,
@@ -1579,13 +2104,19 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
       if (idx >= 0) db.products[idx] = updated;
       else db.products.unshift(updated);
 
-      logAudit(admin.email, existing ? 'PRODUCT_UPDATED' : 'PRODUCT_CREATED', `${id} (${title})`);
+      logAudit(admin.email, existing ? 'PRODUCT_UPDATED' : 'PRODUCT_CREATED', `${id} (${title})`, {
+        actorRole: admin.adminRole,
+        targetType: 'product',
+        targetId: id,
+        previousValue: existing ? `${existing.status} | ₹${existing.price}` : '',
+        newValue: `${updated.status} | ₹${updated.price}`,
+      });
       saveDb(db);
       return { message: 'Product saved.', data: { product: updated } };
     }
 
     case 'adminDeleteProduct': {
-      const admin = requireAdmin(token);
+      const admin = await requireAdminPermission(token, bearerToken, 'products:delete');
       const id = String(p.productId || p.id || '');
       const idx = db.products.findIndex((pr) => pr.id === id);
       if (idx === -1) throw new Error('Product not found.');
@@ -1593,17 +2124,18 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
       if (hasOrders || !p.hardDelete) {
         db.products[idx].isArchived = true;
         db.products[idx].isEnabled = false;
-        logAudit(admin.email, 'PRODUCT_ARCHIVED', id);
+        db.products[idx].status = 'archived';
+        logAudit(admin.email, 'PRODUCT_ARCHIVED', id, { actorRole: admin.adminRole, targetType: 'product', targetId: id, reason: hasOrders ? 'Preserved due to existing orders' : 'Admin archived' });
       } else {
         db.products.splice(idx, 1);
-        logAudit(admin.email, 'PRODUCT_DELETED', id);
+        logAudit(admin.email, 'PRODUCT_DELETED', id, { actorRole: admin.adminRole, targetType: 'product', targetId: id });
       }
       saveDb(db);
       return { message: 'Product removed.', data: { productId: id } };
     }
 
     case 'adminUploadProduct': {
-      const admin = requireAdmin(token);
+      const admin = await requireAdminPermission(token, bearerToken, 'files:write');
       const prodId = resolveProductAlias(String(p.productId || ''));
       const prod = db.products.find((pr) => pr.id === prodId);
       if (!prod) throw new Error('Product not found.');
@@ -1613,7 +2145,7 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
         prod.fileStatus = 'ready';
         prod.fileSizeLabel = 'Linked Drive PDF';
         prod.updatedAt = new Date().toISOString();
-        logAudit(admin.email, 'PRODUCT_DRIVE_FILE_LINKED', `${prodId} -> ${prod.driveFileId}`);
+        logAudit(admin.email, 'PRODUCT_DRIVE_FILE_LINKED', `${prodId} -> ${prod.driveFileId}`, { actorRole: admin.adminRole, targetType: 'product', targetId: prodId });
         saveDb(db);
         return {
           message: 'Drive file ID linked.',
@@ -1629,88 +2161,131 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
       const safeFile = `${prodId.replace(/[^a-zA-Z0-9_-]/g, '_')}_${Date.now()}.pdf`;
       fs.writeFileSync(path.join(PRIVATE_PDF_DIR, safeFile), buf);
 
-      const sizeLabel =
-        buf.length >= 1024 * 1024
-          ? `${(buf.length / (1024 * 1024)).toFixed(2)} MB`
-          : `${Math.max(1, Math.round(buf.length / 1024))} KB`;
-
+      const sizeLabel = formatByteSize(buf.length);
+      const versions = Array.isArray(prod.fileVersions) ? prod.fileVersions : [];
+      const nextVersion = versions.length + 1;
+      versions.unshift({
+        version: nextVersion,
+        storedName: safeFile,
+        fileName: String(p.fileName || `${prodId}.pdf`),
+        fileType: 'PDF',
+        sizeBytes: buf.length,
+        sizeLabel,
+        uploadedBy: admin.email,
+        uploadedAt: new Date().toISOString(),
+        notes: nextVersion > 1 ? 'Replaced product file (buyer entitlements preserved)' : 'Initial upload',
+      });
+      prod.fileVersions = versions.slice(0, 15);
       prod.localPdfFile = safeFile;
       prod.driveFileId = `local_private_${safeFile}`;
       prod.fileName = String(p.fileName || `${prodId}.pdf`);
       prod.fileSizeLabel = sizeLabel;
       prod.fileStatus = 'ready';
       prod.updatedAt = new Date().toISOString();
-      logAudit(admin.email, 'PRODUCT_PDF_UPLOADED', `${prodId} (${sizeLabel})`);
+      logAudit(admin.email, 'PRODUCT_PDF_UPLOADED', `${prodId} v${nextVersion} (${sizeLabel})`, { actorRole: admin.adminRole, targetType: 'product', targetId: prodId });
       saveDb(db);
 
       return {
         message: 'PDF uploaded to private storage.',
-        data: { productId: prodId, driveFileId: prod.driveFileId, fileName: prod.fileName, fileSizeLabel: sizeLabel, fileStatus: 'ready' },
+        data: { productId: prodId, driveFileId: prod.driveFileId, fileName: prod.fileName, fileSizeLabel: sizeLabel, fileStatus: 'ready', version: nextVersion },
       };
     }
 
     case 'adminUpdateOrder': {
-      const admin = requireAdmin(token);
+      const isRefundOp = p.operation === 'refund' || p.status === 'refunded';
+      const admin = await requireAdminPermission(token, bearerToken, isRefundOp ? 'orders:refund' : 'orders:manage');
       const order = db.orders.find((o) => o.id === p.orderId);
       if (!order) throw new Error('Order not found.');
       const now = new Date().toISOString();
 
-      if (p.operation === 'refund' || p.status === 'refunded') {
-        const refundId = genId('RFND');
-        order.status = 'refunded';
-        order.delivery_status = 'revoked';
-        order.refund_id = refundId;
-        order.refund_reason = String(p.reason || 'Admin initiated refund');
-        order.updated_at = now;
-        const ent = db.entitlements.find((e) => e.orderId === order.id && e.status === 'active');
-        if (ent) ent.status = 'revoked';
-        logAudit(admin.email, 'ORDER_REFUNDED', `${order.id} (${refundId})`);
-        saveDb(db);
-        return { message: 'Order refunded and entitlement revoked.', data: { orderId: order.id, refundId } };
+      if (isRefundOp) {
+        const res = await executeLegitimateOrderRefund(order, String(p.reason || 'Admin initiated refund'), admin);
+        return { message: `Refund ${res.refundStatus} (${res.refundId}). Entitlement revoked.`, data: res };
       }
 
       if (p.operation === 'reset_downloads') {
         const ent = db.entitlements.find((e) => e.orderId === order.id);
         if (ent) ent.downloadCount = 0;
-        logAudit(admin.email, 'DOWNLOAD_LIMIT_RESET', order.id);
+        const reason = String(p.reason || 'Customer requested download limit reset');
+        order.audit_history = [
+          ...(Array.isArray(order.audit_history) ? order.audit_history : []),
+          { timestamp: now, actor: admin.email, action: 'DOWNLOAD_LIMIT_RESET', reason },
+        ];
+        logAudit(admin.email, 'DOWNLOAD_LIMIT_RESET', order.id, { actorRole: admin.adminRole, targetType: 'order', targetId: order.id, reason });
         saveDb(db);
         return { message: 'Download counter reset to 0.', data: { orderId: order.id } };
       }
 
-      if (p.status) order.status = String(p.status);
+      // SECURITY INVARIANT: Never allow manually marking an unverified/unpaid order as paid
+      if (p.status === 'paid' && order.status !== 'paid') {
+        throw new Error('MANUAL_PAID_FORBIDDEN: Unverified orders cannot be manually marked as paid. Use Razorpay verification or payment reconciliation.');
+      }
+      if (order.status === 'refunded' && p.status && p.status !== 'refunded') {
+        throw new Error('Refunded orders are in a terminal state and cannot be reopened.');
+      }
+
+      const prevStatus = order.status;
+      const reason = String(p.reason || 'Admin order update').slice(0, 300);
+      if (p.status && ['pending', 'failed', 'cancelled'].includes(String(p.status))) {
+        order.status = String(p.status);
+      }
       if (p.deliveryStatus) order.delivery_status = String(p.deliveryStatus);
+      if (p.internalNotes !== undefined) order.internal_notes = String(p.internalNotes).slice(0, 2000);
       order.updated_at = now;
-      logAudit(admin.email, 'ORDER_UPDATED', `${order.id} -> ${order.status}`);
+      order.audit_history = [
+        ...(Array.isArray(order.audit_history) ? order.audit_history : []),
+        { timestamp: now, actor: admin.email, action: 'ORDER_UPDATED', fromStatus: prevStatus, toStatus: order.status, reason },
+      ];
+      logAudit(admin.email, 'ORDER_UPDATED', `${order.id} -> ${order.status}`, {
+        actorRole: admin.adminRole,
+        targetType: 'order',
+        targetId: order.id,
+        previousValue: prevStatus,
+        newValue: order.status,
+        reason,
+      });
       saveDb(db);
-      return { message: 'Order updated.', data: { orderId: order.id } };
+      return { message: 'Order updated.', data: { orderId: order.id, order } };
     }
 
     case 'adminUpdateCustomer': {
-      const admin = requireAdmin(token);
+      const admin = await requireAdminPermission(token, bearerToken, 'customers:manage');
       const user = db.users.find((u) => u.uid === (p.userId || p.uid));
       if (!user) throw new Error('Customer not found.');
+      const prevStatus = user.status || 'active';
       if (p.status === 'active' || p.status === 'suspended') user.status = p.status;
-      if (p.role === 'user' || p.role === 'admin') user.role = p.role;
-      if (p.grantProductId) {
-        grantEntitlement(user.uid, user.email, String(p.grantProductId), `ADMIN_GRANT_${Date.now()}`, 5);
+      if (p.internalNotes !== undefined) user.internalNotes = String(p.internalNotes).slice(0, 2000);
+      if (p.role === 'user' || p.role === 'admin') {
+        if (admin.adminRole !== 'owner') {
+          throw new Error('Only the Owner (Super Admin) can modify administrator roles.');
+        }
+        user.role = p.role;
       }
       user.updatedAt = new Date().toISOString();
-      logAudit(admin.email, 'CUSTOMER_UPDATED', `${user.email} (${user.status}/${user.role})`);
+      logAudit(admin.email, 'CUSTOMER_UPDATED', `${user.email} (${user.status})`, {
+        actorRole: admin.adminRole,
+        targetType: 'customer',
+        targetId: user.uid,
+        previousValue: prevStatus,
+        newValue: user.status,
+        reason: String(p.reason || ''),
+      });
       saveDb(db);
       return { message: 'Customer updated.', data: { user: serializeUser(user) } };
     }
 
     case 'adminManageCoupon': {
-      const admin = requireAdmin(token);
-      const code = String(p.code || '').trim().toUpperCase();
-      if (!code) throw new Error('Coupon code is required.');
-      const idx = db.coupons.findIndex((c) => c.code.toUpperCase() === code);
+      const admin = await requireAdminPermission(token, bearerToken, 'coupons:write');
+      const code = String(p.code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+      if (!code || code.length < 2) throw new Error('Valid coupon code (alphanumeric) is required.');
+      const idx = db.coupons.findIndex((c) => c.code.toUpperCase() === code || (p.id && c.id === p.id));
       if (p.operation === 'delete') {
         if (idx >= 0) db.coupons.splice(idx, 1);
-        logAudit(admin.email, 'COUPON_DELETED', code);
+        logAudit(admin.email, 'COUPON_DELETED', code, { actorRole: admin.adminRole, targetType: 'coupon', targetId: code });
         saveDb(db);
         return { message: 'Coupon deleted.', data: { deleted: true } };
       }
+      const now = new Date().toISOString();
       const rec = {
         id: idx >= 0 ? db.coupons[idx].id : genId('CPN'),
         code,
@@ -1719,25 +2294,35 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
         minOrderAmount: Math.max(0, Number(p.minOrderAmount || 0)),
         maxDiscount: Math.max(0, Number(p.maxDiscount || 0)),
         applicableProductId: String(p.applicableProductId || 'ALL'),
+        applicableCategory: String(p.applicableCategory || 'ALL'),
         usageLimit: Math.max(0, Math.round(Number(p.usageLimit || 0))),
+        perCustomerLimit: Math.max(0, Math.round(Number(p.perCustomerLimit || 0))),
+        firstOrderOnly: Boolean(p.firstOrderOnly),
         usedCount: idx >= 0 ? db.coupons[idx].usedCount : 0,
+        startsAt: String(p.startsAt || ''),
         expiresAt: String(p.expiresAt || ''),
         isActive: p.isActive !== false,
-        createdAt: idx >= 0 ? db.coupons[idx].createdAt : new Date().toISOString(),
+        createdAt: idx >= 0 ? db.coupons[idx].createdAt : now,
+        updatedAt: now,
       };
       if (idx >= 0) db.coupons[idx] = rec;
-      else db.coupons.push(rec);
-      logAudit(admin.email, 'COUPON_SAVED', code);
+      else db.coupons.unshift(rec);
+      logAudit(admin.email, 'COUPON_SAVED', `${code} (${rec.discountType} ${rec.discountValue})`, {
+        actorRole: admin.adminRole,
+        targetType: 'coupon',
+        targetId: rec.id,
+      });
       saveDb(db);
       return { message: 'Coupon saved.', data: { coupon: rec } };
     }
 
     case 'adminManageCampaign': {
-      const admin = requireAdmin(token);
+      const admin = await requireAdminPermission(token, bearerToken, 'marketing:write');
       const id = String(p.id || p.campaignId || '');
       const idx = db.campaigns.findIndex((c) => c.id === id);
       if (p.operation === 'delete') {
         if (idx >= 0) db.campaigns.splice(idx, 1);
+        logAudit(admin.email, 'CAMPAIGN_DELETED', id, { actorRole: admin.adminRole, targetType: 'campaign', targetId: id });
         saveDb(db);
         return { message: 'Campaign removed.', data: { deleted: true } };
       }
@@ -1754,33 +2339,55 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
         createdAt: idx >= 0 ? db.campaigns[idx].createdAt : new Date().toISOString(),
       };
       if (idx >= 0) db.campaigns[idx] = rec;
-      else db.campaigns.push(rec);
-      logAudit(admin.email, 'CAMPAIGN_SAVED', rec.title);
+      else db.campaigns.unshift(rec);
+      logAudit(admin.email, 'CAMPAIGN_SAVED', rec.title, { actorRole: admin.adminRole, targetType: 'campaign', targetId: rec.id });
       saveDb(db);
       return { message: 'Campaign saved.', data: { campaign: rec } };
     }
 
     case 'adminReplyTicket': {
-      const admin = requireAdmin(token);
+      const admin = await requireAdminPermission(token, bearerToken, 'support:manage');
       const ticket = db.tickets.find((t) => t.id === p.ticketId);
       if (!ticket) throw new Error('Ticket not found.');
-      ticket.adminReply = String(p.adminReply || p.reply || '').slice(0, 2000);
-      ticket.status = String(p.status || 'resolved');
-      ticket.updated_at = new Date().toISOString();
-      logAudit(admin.email, 'TICKET_REPLIED', `${ticket.id} -> ${ticket.status}`);
+      const now = new Date().toISOString();
+      if (p.adminReply !== undefined || p.reply !== undefined) {
+        ticket.adminReply = String(p.adminReply ?? p.reply ?? '').slice(0, 3000);
+        ticket.repliedAt = now;
+        ticket.repliedBy = admin.email;
+      }
+      if (p.status) ticket.status = String(p.status);
+      if (p.priority) ticket.priority = String(p.priority);
+      if (p.assignedAdmin !== undefined) ticket.assignedAdmin = String(p.assignedAdmin).slice(0, 200);
+      if (p.internalNotes !== undefined) ticket.internalNotes = String(p.internalNotes).slice(0, 2000);
+      ticket.updated_at = now;
+      logAudit(admin.email, 'TICKET_UPDATED', `${ticket.id} -> ${ticket.status}`, {
+        actorRole: admin.adminRole,
+        targetType: 'ticket',
+        targetId: ticket.id,
+      });
       saveDb(db);
-      return { message: 'Ticket updated.', data: { ticket } };
+      return {
+        message: 'Ticket updated. Note: No automated SMTP email service is configured — copy the saved reply to email the customer manually if needed.',
+        data: { ticket, emailSent: false, emailProviderConfigured: false },
+      };
     }
 
     case 'adminSaveSettings': {
-      const admin = requireAdmin(token);
+      const admin = await requireAdminPermission(token, bearerToken, 'settings:critical');
       const updates = p.settings || p;
       const blocked = ['razorpay_key_secret', 'razorpay_webhook_secret', 'token_signing_secret'];
+      const changedKeys: string[] = [];
       for (const [k, v] of Object.entries(updates || {})) {
         if (blocked.includes(k.toLowerCase())) continue;
         db.settings[k] = v;
+        changedKeys.push(k);
       }
-      logAudit(admin.email, 'SETTINGS_UPDATED', Object.keys(updates || {}).join(','));
+      logAudit(admin.email, 'SETTINGS_UPDATED', changedKeys.join(', '), {
+        actorRole: admin.adminRole,
+        targetType: 'settings',
+        targetId: 'storefront',
+        reason: String(p.reason || 'Admin configuration update'),
+      });
       saveDb(db);
       return { message: 'Settings saved.', data: { settings: db.settings } };
     }
@@ -1818,6 +2425,15 @@ async function startServer() {
     const rawBody = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : JSON.stringify(req.body || {});
     const expected = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
     if (!signature || !timingSafeHexCompare(expected, signature)) {
+      db.webhookEvents.unshift({
+        id: genId('WHK'),
+        eventType: 'unknown',
+        eventId: String(req.headers['x-razorpay-event-id'] || ''),
+        status: 'invalid_signature',
+        message: 'Rejected webhook with invalid HMAC-SHA256 signature',
+        receivedAt: new Date().toISOString(),
+      });
+      pushNotification('webhook_error', 'error', 'Invalid Razorpay Webhook Signature', 'A webhook request failed HMAC-SHA256 verification and was rejected.', '', 'payments');
       logAudit('webhook', 'RAZORPAY_WEBHOOK_INVALID_SIGNATURE', 'Rejected tampered or unauthenticated webhook');
       saveDb(db);
       return res.status(401).json({ success: false, error: 'INVALID_WEBHOOK_SIGNATURE' });
@@ -1829,6 +2445,15 @@ async function startServer() {
       const dedupeKey = `${eventType}:${eventId}`;
 
       if (db.processedWebhookEvents.includes(dedupeKey)) {
+        db.webhookEvents.unshift({
+          id: genId('WHK'),
+          eventType,
+          eventId,
+          status: 'duplicate',
+          message: 'Idempotent duplicate webhook ignored',
+          receivedAt: new Date().toISOString(),
+        });
+        saveDb(db);
         return res.status(200).json({ received: true, idempotent: true, event: eventType });
       }
 
@@ -1847,27 +2472,42 @@ async function startServer() {
             order.verified_by_server = true;
             order.updated_at = now;
             grantEntitlement(order.uid, order.user_email, order.product_id, order.id, 5);
+            pushNotification('order_paid', 'success', `Webhook Paid: ₹${order.amount}`, `Order ${order.id} confirmed via Razorpay ${eventType}`, order.id, 'orders');
             logAudit(order.user_email, 'WEBHOOK_ORDER_PAID', { orderId: order.id, eventType, paymentId: paymentEntity.id });
           } else if (eventType === 'payment.failed' && order.status === 'pending') {
             order.status = 'failed';
             order.updated_at = now;
+            pushNotification('payment_failed', 'warning', `Payment Failed: ${order.id}`, `Customer ${order.user_email} payment failed via Razorpay`, order.id, 'payments');
             logAudit(order.user_email, 'WEBHOOK_PAYMENT_FAILED', { orderId: order.id, paymentId: paymentEntity.id });
           }
         }
       }
 
-      if (eventType === 'refund.processed' && refundEntity?.payment_id) {
+      if ((eventType === 'refund.processed' || eventType === 'refund.created') && refundEntity?.payment_id) {
         const order = db.orders.find((o) => o.payment_id === refundEntity.payment_id);
         if (order) {
           order.status = 'refunded';
           order.delivery_status = 'revoked';
+          order.refund_status = eventType === 'refund.processed' ? 'processed' : 'requested';
           order.refund_id = String(refundEntity.id || '');
           order.updated_at = new Date().toISOString();
           const ent = db.entitlements.find((e) => e.orderId === order.id && e.status === 'active');
           if (ent) ent.status = 'revoked';
-          logAudit(order.user_email, 'WEBHOOK_REFUND_PROCESSED', { orderId: order.id, refundId: refundEntity.id });
+          logAudit(order.user_email, 'WEBHOOK_REFUND_PROCESSED', { orderId: order.id, refundId: refundEntity.id, eventType });
         }
       }
+
+      db.webhookEvents.unshift({
+        id: genId('WHK'),
+        eventType,
+        eventId,
+        razorpayOrderId: paymentEntity?.order_id || '',
+        razorpayPaymentId: paymentEntity?.id || refundEntity?.payment_id || '',
+        status: 'processed',
+        message: `Processed ${eventType}`,
+        receivedAt: new Date().toISOString(),
+      });
+      if (db.webhookEvents.length > 300) db.webhookEvents = db.webhookEvents.slice(0, 300);
 
       db.processedWebhookEvents.push(dedupeKey);
       if (db.processedWebhookEvents.length > 1000) {
@@ -1876,6 +2516,8 @@ async function startServer() {
       saveDb(db);
       return res.status(200).json({ received: true, event: eventType });
     } catch {
+      recordOperationalError('razorpay_webhook', 'Malformed JSON payload received');
+      saveDb(db);
       return res.status(400).json({ success: false, error: 'Malformed webhook body.' });
     }
   };
@@ -1884,7 +2526,7 @@ async function startServer() {
   app.post('/api/razorpay/webhook', express.raw({ type: 'application/json', limit: '256kb' }), handleRazorpayWebhook);
 
   // Multer secure upload handlers (strict MIME & extension allowlists)
-  const ALLOWED_PRODUCT_EXTS = new Set(['.pdf', '.doc', '.docx', '.ppt', '.pptx', '.zip']);
+  const ALLOWED_PRODUCT_EXTS = new Set(['.pdf', '.doc', '.docx', '.ppt', '.pptx', '.xlsx', '.zip']);
   const ALLOWED_COVER_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 
   const productFileUpload = multer({
@@ -2008,11 +2650,11 @@ async function startServer() {
     }
   });
 
-  // ADMIN ONLY: Multipart upload for private downloadable study files (PDF, DOC, DOCX, PPT, PPTX, ZIP)
+  // ADMIN ONLY: Multipart upload for private downloadable study files (PDF, DOC, DOCX, PPT, PPTX, XLSX, ZIP)
   app.post('/api/admin/upload-file', rateLimit(30, 60_000), productFileUpload.single('file'), async (req: Request, res: Response) => {
     try {
       const { sessionToken, bearerToken } = extractTokens(req);
-      const admin = await requireAuthAdmin(sessionToken, bearerToken);
+      const admin = await requireAdminPermission(sessionToken, bearerToken, 'files:write');
       const file = (req as any).file as Express.Multer.File | undefined;
       const productId = resolveProductAlias(String(req.body?.productId || '').trim());
       if (!file) return res.status(400).json({ success: false, message: 'No file attached.' });
@@ -2020,7 +2662,7 @@ async function startServer() {
 
       const ext = path.extname(file.originalname || '').toLowerCase();
       if (!ALLOWED_PRODUCT_EXTS.has(ext)) {
-        return res.status(400).json({ success: false, message: 'Unsupported file format. Allowed: PDF, DOC, DOCX, PPT, PPTX, ZIP.' });
+        return res.status(400).json({ success: false, message: 'Unsupported file format. Allowed: PDF, DOC, DOCX, PPT, PPTX, XLSX, ZIP.' });
       }
 
       ensureDirs();
@@ -2049,18 +2691,39 @@ async function startServer() {
         db.products.unshift(prod);
       }
 
-      // Clean up superseded local private file if different
-      if (prod.localPdfFile && prod.localPdfFile !== storedName) {
-        const oldPath = resolveConfinedPath(PRIVATE_PDF_DIR, prod.localPdfFile);
-        if (oldPath && fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
-      }
+      // Preserve version history & existing buyer entitlements when replacing a file
+      const versions = Array.isArray(prod.fileVersions) ? prod.fileVersions : [];
+      const nextVersion = versions.length + 1;
+      const cleanName = path.basename(file.originalname).replace(/[^a-zA-Z0-9._ -]/g, '_');
+      versions.unshift({
+        version: nextVersion,
+        storedName,
+        fileName: cleanName,
+        fileType: ext.replace('.', '').toUpperCase(),
+        sizeBytes: file.size,
+        sizeLabel,
+        uploadedBy: admin.email,
+        uploadedAt: new Date().toISOString(),
+        notes: String(req.body?.versionNotes || (nextVersion > 1 ? 'File replaced — buyer access preserved' : 'Initial upload')).slice(0, 200),
+      });
+      prod.fileVersions = versions.slice(0, 15);
 
       prod.localPdfFile = storedName;
-      prod.fileName = path.basename(file.originalname).replace(/[^a-zA-Z0-9._ -]/g, '_');
+      prod.fileName = cleanName;
+      prod.fileType = ext.replace('.', '').toUpperCase();
       prod.fileSizeLabel = sizeLabel;
       prod.fileStatus = 'ready';
       prod.updatedAt = new Date().toISOString();
-      logAudit(admin.email, 'ADMIN_FILE_UPLOADED', `${productId} (${prod.fileName}, ${sizeLabel})`);
+      db.fileLibraryMeta[`private_vault/${storedName}`] = {
+        category: prod.category || 'Private Vault',
+        uploadedBy: admin.email,
+        originalName: cleanName,
+      };
+      logAudit(admin.email, 'ADMIN_FILE_UPLOADED', `${productId} v${nextVersion} (${prod.fileName}, ${sizeLabel})`, {
+        actorRole: admin.adminRole,
+        targetType: 'product',
+        targetId: productId,
+      });
       saveDb(db);
 
       return res.json({
@@ -2069,16 +2732,82 @@ async function startServer() {
         data: {
           productId,
           storagePath: `vault/${storedName}`,
+          storedName,
           fileName: prod.fileName,
-          fileType: ext.replace('.', '').toUpperCase(),
+          fileType: prod.fileType,
           sizeBytes: file.size,
           fileSizeLabel: sizeLabel,
           fileStatus: 'ready',
+          version: nextVersion,
         },
       });
     } catch (err: any) {
       const msg = err?.message || 'File upload failed.';
-      const code = msg.includes('Authentication') ? 401 : msg.includes('Administrator') ? 403 : 400;
+      recordOperationalError('file_upload', msg);
+      saveDb(db);
+      const code = msg.includes('Authentication') ? 401 : msg.includes('Administrator') || msg.includes('Insufficient') ? 403 : 400;
+      return res.status(code).json({ success: false, message: msg });
+    }
+  });
+
+  // ADMIN ONLY: Multi-file upload into Digital File Library
+  app.post('/api/admin/files/upload', rateLimit(30, 60_000), productFileUpload.array('files', 10), async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      const admin = await requireAdminPermission(sessionToken, bearerToken, 'files:write');
+      const files = ((req as any).files || []) as Express.Multer.File[];
+      const category = String(req.body?.category || 'Library').trim().slice(0, 80);
+      const linkProductId = String(req.body?.productId || '').trim();
+      if (!files.length) return res.status(400).json({ success: false, message: 'No files attached.' });
+
+      ensureDirs();
+      const uploaded: any[] = [];
+      for (const file of files) {
+        const ext = path.extname(file.originalname || '').toLowerCase();
+        if (!ALLOWED_PRODUCT_EXTS.has(ext)) {
+          return res.status(400).json({ success: false, message: `Unsupported format (${file.originalname}). Allowed: PDF, DOC, DOCX, PPT, PPTX, XLSX, ZIP.` });
+        }
+        const safeBase = path.basename(file.originalname, ext).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'asset';
+        const storedName = `${safeBase}_${Date.now()}_${crypto.randomBytes(2).toString('hex')}${ext}`;
+        const targetPath = resolveConfinedPath(PRIVATE_PDF_DIR, storedName);
+        if (!targetPath) continue;
+        fs.writeFileSync(targetPath, file.buffer);
+        const cleanName = path.basename(file.originalname).replace(/[^a-zA-Z0-9._ -]/g, '_');
+        db.fileLibraryMeta[`private_vault/${storedName}`] = {
+          category,
+          uploadedBy: admin.email,
+          originalName: cleanName,
+        };
+        if (linkProductId && files.length === 1) {
+          const prod = db.products.find((pr) => pr.id === resolveProductAlias(linkProductId));
+          if (prod) {
+            const versions = Array.isArray(prod.fileVersions) ? prod.fileVersions : [];
+            versions.unshift({
+              version: versions.length + 1,
+              storedName,
+              fileName: cleanName,
+              fileType: ext.replace('.', '').toUpperCase(),
+              sizeBytes: file.size,
+              sizeLabel: formatByteSize(file.size),
+              uploadedBy: admin.email,
+              uploadedAt: new Date().toISOString(),
+            });
+            prod.fileVersions = versions.slice(0, 15);
+            prod.localPdfFile = storedName;
+            prod.fileName = cleanName;
+            prod.fileSizeLabel = formatByteSize(file.size);
+            prod.fileStatus = 'ready';
+            prod.updatedAt = new Date().toISOString();
+          }
+        }
+        uploaded.push({ storedName, fileName: cleanName, sizeBytes: file.size, sizeLabel: formatByteSize(file.size), fileType: ext.replace('.', '').toUpperCase() });
+      }
+      logAudit(admin.email, 'LIBRARY_FILES_UPLOADED', `Uploaded ${uploaded.length} file(s) to ${category}`, { actorRole: admin.adminRole, targetType: 'file_library' });
+      saveDb(db);
+      return res.json({ success: true, message: `${uploaded.length} file(s) uploaded securely.`, data: { uploaded } });
+    } catch (err: any) {
+      const msg = err?.message || 'Multi-file upload failed.';
+      const code = msg.includes('Authentication') ? 401 : msg.includes('Administrator') || msg.includes('Insufficient') ? 403 : 400;
       return res.status(code).json({ success: false, message: msg });
     }
   });
@@ -2192,11 +2921,21 @@ async function startServer() {
   app.delete('/api/admin/product/:id', rateLimit(30, 60_000), async (req: Request, res: Response) => {
     try {
       const { sessionToken, bearerToken } = extractTokens(req);
-      const admin = await requireAuthAdmin(sessionToken, bearerToken);
+      const admin = await requireAdminPermission(sessionToken, bearerToken, 'products:delete');
       const id = String(req.params.id || '').trim();
       const idx = db.products.findIndex((pr) => pr.id === id);
       if (idx >= 0) {
         const prod = db.products[idx];
+        const hasOrders = db.orders.some((o) => o.product_id === id && o.status === 'paid');
+        if (hasOrders) {
+          prod.isArchived = true;
+          prod.isEnabled = false;
+          prod.status = 'archived';
+          prod.updatedAt = new Date().toISOString();
+          logAudit(admin.email, 'ADMIN_PRODUCT_ARCHIVED_SAFE', id, { actorRole: admin.adminRole, targetType: 'product', targetId: id, reason: 'Existing buyer orders preserved' });
+          saveDb(db);
+          return res.json({ success: true, message: 'Product archived (existing buyer access preserved).' });
+        }
         if (prod.localPdfFile) {
           const privPath = resolveConfinedPath(PRIVATE_PDF_DIR, prod.localPdfFile);
           if (privPath && fs.existsSync(privPath)) fs.unlinkSync(privPath);
@@ -2206,13 +2945,748 @@ async function startServer() {
         if (samplePath && fs.existsSync(samplePath)) fs.unlinkSync(samplePath);
 
         db.products.splice(idx, 1);
-        logAudit(admin.email, 'ADMIN_PRODUCT_DELETED_WITH_CLEANUP', id);
+        logAudit(admin.email, 'ADMIN_PRODUCT_DELETED_WITH_CLEANUP', id, { actorRole: admin.adminRole, targetType: 'product', targetId: id });
         saveDb(db);
       }
       return res.json({ success: true, message: 'Product and associated files cleaned up.' });
     } catch (err: any) {
       const msg = err?.message || 'Delete failed.';
-      const code = msg.includes('Authentication') ? 401 : msg.includes('Administrator') ? 403 : 400;
+      const code = msg.includes('Authentication') ? 401 : msg.includes('Administrator') || msg.includes('Insufficient') ? 403 : 400;
+      return res.status(code).json({ success: false, message: msg });
+    }
+  });
+
+  // =========================================================================
+  // ENTERPRISE ADMIN REST ENDPOINTS (RBAC-Enforced & Rate-Limited)
+  // =========================================================================
+
+  // Duplicate Product
+  app.post('/api/admin/products/duplicate', rateLimit(30, 60_000), async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      const admin = await requireAdminPermission(sessionToken, bearerToken, 'products:write');
+      const sourceId = String(req.body?.productId || '').trim();
+      const source = db.products.find((pr) => pr.id === sourceId);
+      if (!source) return res.status(404).json({ success: false, message: 'Source product not found.' });
+      const now = new Date().toISOString();
+      const newId = genId('NB');
+      const dup = {
+        ...source,
+        id: newId,
+        slug: `${source.slug || source.id.toLowerCase()}-copy-${Date.now().toString(36).slice(-4)}`,
+        title: `${source.title} (Copy)`,
+        status: 'draft',
+        isEnabled: false,
+        isArchived: false,
+        isFeatured: false,
+        isBestseller: false,
+        rating: 0,
+        reviewsCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+      db.products.unshift(dup);
+      logAudit(admin.email, 'PRODUCT_DUPLICATED', `${sourceId} -> ${newId}`, { actorRole: admin.adminRole, targetType: 'product', targetId: newId });
+      saveDb(db);
+      return res.json({ success: true, message: 'Product duplicated as draft.', data: { product: dup } });
+    } catch (err: any) {
+      const msg = err?.message || 'Duplicate failed.';
+      const code = msg.includes('Authentication') ? 401 : msg.includes('Administrator') || msg.includes('Insufficient') ? 403 : 400;
+      return res.status(code).json({ success: false, message: msg });
+    }
+  });
+
+  // Bulk Product Actions (publish, unpublish, archive, feature, unfeature, delete)
+  app.post('/api/admin/products/bulk', rateLimit(30, 60_000), async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      const operation = String(req.body?.operation || '');
+      const ids: string[] = Array.isArray(req.body?.productIds) ? req.body.productIds.map(String) : [];
+      if (!ids.length) return res.status(400).json({ success: false, message: 'Select at least one product.' });
+      const perm: AdminPermission = operation === 'delete' ? 'products:delete' : 'products:write';
+      const admin = await requireAdminPermission(sessionToken, bearerToken, perm);
+
+      let affected = 0;
+      const now = new Date().toISOString();
+      for (const id of ids) {
+        const idx = db.products.findIndex((p) => p.id === id);
+        if (idx === -1) continue;
+        const prod = db.products[idx];
+        if (operation === 'publish') {
+          prod.status = 'published';
+          prod.isEnabled = true;
+          prod.isArchived = false;
+          prod.updatedAt = now;
+          affected++;
+        } else if (operation === 'unpublish') {
+          prod.status = 'draft';
+          prod.isEnabled = false;
+          prod.updatedAt = now;
+          affected++;
+        } else if (operation === 'archive') {
+          prod.status = 'archived';
+          prod.isEnabled = false;
+          prod.isArchived = true;
+          prod.updatedAt = now;
+          affected++;
+        } else if (operation === 'feature') {
+          prod.isFeatured = true;
+          prod.isBestseller = true;
+          prod.updatedAt = now;
+          affected++;
+        } else if (operation === 'unfeature') {
+          prod.isFeatured = false;
+          prod.isBestseller = false;
+          prod.updatedAt = now;
+          affected++;
+        } else if (operation === 'delete') {
+          const hasOrders = db.orders.some((o) => o.product_id === id && o.status === 'paid');
+          if (hasOrders) {
+            prod.status = 'archived';
+            prod.isArchived = true;
+            prod.isEnabled = false;
+          } else {
+            db.products.splice(idx, 1);
+          }
+          affected++;
+        }
+      }
+      logAudit(admin.email, `PRODUCTS_BULK_${operation.toUpperCase()}`, `Applied ${operation} to ${affected} product(s)`, {
+        actorRole: admin.adminRole,
+        targetType: 'product',
+        targetId: ids.slice(0, 10).join(','),
+      });
+      saveDb(db);
+      return res.json({ success: true, message: `Bulk action (${operation}) applied to ${affected} product(s).`, data: { affected } });
+    } catch (err: any) {
+      const msg = err?.message || 'Bulk action failed.';
+      const code = msg.includes('Authentication') ? 401 : msg.includes('Administrator') || msg.includes('Insufficient') ? 403 : 400;
+      return res.status(code).json({ success: false, message: msg });
+    }
+  });
+
+  // Validated CSV Product Import
+  app.post('/api/admin/products/import-csv', rateLimit(15, 60_000), async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      const admin = await requireAdminPermission(sessionToken, bearerToken, 'products:write');
+      const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+      if (!rows.length) return res.status(400).json({ success: false, message: 'No CSV rows provided.' });
+
+      let imported = 0;
+      const errors: string[] = [];
+      const now = new Date().toISOString();
+
+      rows.slice(0, 200).forEach((row: any, i: number) => {
+        const title = String(row.title || '').trim();
+        const price = Number(row.price ?? 0);
+        if (title.length < 3) {
+          errors.push(`Row ${i + 1}: Title must be at least 3 characters.`);
+          return;
+        }
+        if (Number.isNaN(price) || price < 0 || price > 100000) {
+          errors.push(`Row ${i + 1}: Invalid price (${row.price}).`);
+          return;
+        }
+        const id = String(row.id || '').trim() || genId('NB');
+        const idx = db.products.findIndex((pr) => pr.id === id);
+        const rec = {
+          ...(idx >= 0 ? db.products[idx] : {}),
+          id,
+          slug: title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 100),
+          title: title.slice(0, 180),
+          category: String(row.category || 'Static GK & General Awareness').slice(0, 100),
+          examType: String(row.examType || 'SSC').slice(0, 60),
+          productType: String(row.productType || (price === 0 ? 'Free Starter PDF' : 'Digital PDF')).slice(0, 60),
+          price: Math.round(price),
+          originalPrice: row.originalPrice ? Math.round(Number(row.originalPrice)) : undefined,
+          currency: 'INR',
+          description: String(row.description || `${title} — structured exam revision notes.`).slice(0, 3000),
+          pagesCount: String(row.pagesCount || '').slice(0, 40),
+          status: row.status === 'published' ? 'published' : 'draft',
+          isEnabled: row.status === 'published',
+          isArchived: false,
+          isFeatured: row.isFeatured === true || row.isFeatured === 'true',
+          isBestseller: row.isFeatured === true || row.isFeatured === 'true',
+          fileStatus: idx >= 0 ? db.products[idx].fileStatus : 'file_pending',
+          downloadLimit: Math.max(1, Number(row.downloadLimit || 5)),
+          previewImages: idx >= 0 ? db.products[idx].previewImages || [] : [],
+          rating: idx >= 0 ? db.products[idx].rating || 0 : 0,
+          reviewsCount: idx >= 0 ? db.products[idx].reviewsCount || 0 : 0,
+          createdAt: idx >= 0 ? db.products[idx].createdAt : now,
+          updatedAt: now,
+        };
+        if (idx >= 0) db.products[idx] = rec;
+        else db.products.unshift(rec);
+        imported++;
+      });
+
+      logAudit(admin.email, 'PRODUCTS_CSV_IMPORTED', `Imported ${imported} product(s), ${errors.length} skipped`, { actorRole: admin.adminRole, targetType: 'product' });
+      saveDb(db);
+      return res.json({ success: true, message: `Imported ${imported} product(s).`, data: { imported, errors } });
+    } catch (err: any) {
+      const msg = err?.message || 'CSV import failed.';
+      const code = msg.includes('Authentication') ? 401 : msg.includes('Administrator') || msg.includes('Insufficient') ? 403 : 400;
+      return res.status(code).json({ success: false, message: msg });
+    }
+  });
+
+  // Digital File & Library Manager Endpoints
+  app.get('/api/admin/files', rateLimit(60, 60_000), async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      await requireAdminPermission(sessionToken, bearerToken, 'files:view');
+      const files = scanAllDigitalFiles();
+      const totalBytes = files.reduce((s, f) => s + Number(f.sizeBytes || 0), 0);
+      const unusedCount = files.filter((f) => f.isUnused).length;
+      return res.json({
+        success: true,
+        data: { files, totalBytes, totalSizeLabel: formatByteSize(totalBytes), unusedCount },
+      });
+    } catch (err: any) {
+      const msg = err?.message || 'Unable to list files.';
+      const code = msg.includes('Authentication') ? 401 : msg.includes('Administrator') || msg.includes('Insufficient') ? 403 : 400;
+      return res.status(code).json({ success: false, message: msg });
+    }
+  });
+
+  app.get('/api/admin/files/preview/:folder/:storedName', rateLimit(60, 60_000), async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      const qToken = String(req.query.token || '');
+      await requireAdminPermission(sessionToken || qToken, bearerToken || qToken, 'files:view');
+      const folder = String(req.params.folder || '');
+      const dirMap: Record<string, string> = {
+        private_vault: PRIVATE_PDF_DIR,
+        public_samples: PUBLIC_SAMPLES_DIR,
+        public_covers: PUBLIC_COVERS_DIR,
+      };
+      const baseDir = dirMap[folder];
+      if (!baseDir) return res.status(400).json({ success: false, message: 'Invalid folder.' });
+      const filePath = resolveConfinedPath(baseDir, String(req.params.storedName || ''));
+      if (!filePath || !fs.existsSync(filePath)) {
+        return res.status(404).json({ success: false, message: 'File not found.' });
+      }
+      res.setHeader('Content-Disposition', 'inline');
+      return res.sendFile(filePath);
+    } catch (err: any) {
+      const msg = err?.message || 'Preview unauthorized.';
+      const code = msg.includes('Authentication') ? 401 : msg.includes('Administrator') || msg.includes('Insufficient') ? 403 : 400;
+      return res.status(code).json({ success: false, message: msg });
+    }
+  });
+
+  app.delete('/api/admin/files/:folder/:storedName', rateLimit(30, 60_000), async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      const admin = await requireAdminPermission(sessionToken, bearerToken, 'files:delete');
+      const folder = String(req.params.folder || '');
+      const storedName = String(req.params.storedName || '');
+      const dirMap: Record<string, string> = {
+        private_vault: PRIVATE_PDF_DIR,
+        public_samples: PUBLIC_SAMPLES_DIR,
+        public_covers: PUBLIC_COVERS_DIR,
+      };
+      const baseDir = dirMap[folder];
+      if (!baseDir) return res.status(400).json({ success: false, message: 'Invalid folder.' });
+      const filePath = resolveConfinedPath(baseDir, storedName);
+      if (!filePath || !fs.existsSync(filePath)) {
+        return res.status(404).json({ success: false, message: 'File not found.' });
+      }
+
+      const linkedActive = db.products.filter((p) => p.localPdfFile === storedName && !p.isArchived);
+      if (linkedActive.length > 0 && req.query.force !== 'true') {
+        return res.status(409).json({
+          success: false,
+          message: `Cannot delete file currently linked to active product: ${linkedActive[0].title}. Replace the product file first.`,
+        });
+      }
+
+      fs.unlinkSync(filePath);
+      delete db.fileLibraryMeta[`${folder}/${storedName}`];
+      logAudit(admin.email, 'LIBRARY_FILE_DELETED', `${folder}/${storedName}`, { actorRole: admin.adminRole, targetType: 'file', targetId: storedName });
+      saveDb(db);
+      return res.json({ success: true, message: 'File removed safely from storage.' });
+    } catch (err: any) {
+      const msg = err?.message || 'Delete failed.';
+      const code = msg.includes('Authentication') ? 401 : msg.includes('Administrator') || msg.includes('Insufficient') ? 403 : 400;
+      return res.status(code).json({ success: false, message: msg });
+    }
+  });
+
+  // Legitimate Order Refund & Order Status/Notes REST Routes
+  app.post('/api/admin/orders/:orderId/refund', rateLimit(20, 60_000), async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      const admin = await requireAdminPermission(sessionToken, bearerToken, 'orders:refund');
+      const order = db.orders.find((o) => o.id === req.params.orderId);
+      if (!order) return res.status(404).json({ success: false, message: 'Order not found.' });
+      const result = await executeLegitimateOrderRefund(order, String(req.body?.reason || ''), admin);
+      return res.json({ success: true, message: `Refund ${result.refundStatus} (${result.refundId}).`, data: result });
+    } catch (err: any) {
+      const msg = err?.message || 'Refund failed.';
+      const code = msg.includes('Authentication') ? 401 : msg.includes('Administrator') || msg.includes('Insufficient') ? 403 : 400;
+      return res.status(code).json({ success: false, message: msg });
+    }
+  });
+
+  app.post('/api/admin/orders/:orderId/status', rateLimit(30, 60_000), async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      const admin = await requireAdminPermission(sessionToken, bearerToken, 'orders:manage');
+      const order = db.orders.find((o) => o.id === req.params.orderId);
+      if (!order) return res.status(404).json({ success: false, message: 'Order not found.' });
+      const { status, deliveryStatus, internalNotes, reason, resetDownloads } = req.body || {};
+
+      if (status === 'paid' && order.status !== 'paid') {
+        return res.status(403).json({
+          success: false,
+          error: 'MANUAL_PAID_FORBIDDEN',
+          message: 'Unverified orders cannot be manually marked as paid. Only verified Razorpay signatures or webhooks can mark paid orders.',
+        });
+      }
+      if (order.status === 'refunded' && status && status !== 'refunded') {
+        return res.status(400).json({ success: false, message: 'Refunded orders are locked in a terminal state.' });
+      }
+
+      const now = new Date().toISOString();
+      const prevStatus = order.status;
+      const cleanReason = String(reason || 'Admin order update').trim().slice(0, 300);
+      if (status && ['pending', 'failed', 'cancelled'].includes(String(status))) {
+        order.status = String(status);
+      }
+      if (deliveryStatus) order.delivery_status = String(deliveryStatus);
+      if (internalNotes !== undefined) order.internal_notes = String(internalNotes).slice(0, 2000);
+      if (resetDownloads) {
+        const ent = db.entitlements.find((e) => e.orderId === order.id);
+        if (ent) ent.downloadCount = 0;
+      }
+      order.updated_at = now;
+      order.audit_history = [
+        ...(Array.isArray(order.audit_history) ? order.audit_history : []),
+        { timestamp: now, actor: admin.email, action: resetDownloads ? 'DOWNLOAD_LIMIT_RESET' : 'ORDER_UPDATED', fromStatus: prevStatus, toStatus: order.status, reason: cleanReason },
+      ];
+      logAudit(admin.email, 'ORDER_UPDATED', `${order.id}: ${prevStatus} -> ${order.status}`, {
+        actorRole: admin.adminRole,
+        targetType: 'order',
+        targetId: order.id,
+        previousValue: prevStatus,
+        newValue: order.status,
+        reason: cleanReason,
+      });
+      saveDb(db);
+      return res.json({ success: true, message: 'Order updated cleanly.', data: { order } });
+    } catch (err: any) {
+      const msg = err?.message || 'Update failed.';
+      const code = msg.includes('Authentication') ? 401 : msg.includes('Administrator') || msg.includes('Insufficient') ? 403 : 400;
+      return res.status(code).json({ success: false, message: msg });
+    }
+  });
+
+  // Live Razorpay Pending Order Reconciliation
+  app.post('/api/admin/payments/reconcile', rateLimit(15, 60_000), async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      const admin = await requireAdminPermission(sessionToken, bearerToken, 'payments:reconcile');
+      const cfg = getRazorpayConfig();
+      if (!cfg.liveReady || !cfg.keyId || !cfg.keySecret) {
+        return res.status(400).json({
+          success: false,
+          error: 'RAZORPAY_NOT_CONFIGURED',
+          message: 'RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET must be set in server environment variables to reconcile orders with Razorpay.',
+        });
+      }
+
+      const pending = db.orders.filter((o) => o.status === 'pending' && String(o.razorpay_order_id || '').startsWith('order_'));
+      const authHeader = Buffer.from(`${cfg.keyId}:${cfg.keySecret}`).toString('base64');
+      let reconciledCount = 0;
+      const errors: string[] = [];
+
+      for (const order of pending.slice(0, 20)) {
+        try {
+          const resp = await fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(order.razorpay_order_id)}/payments`, {
+            headers: { Authorization: `Basic ${authHeader}` },
+          });
+          const data = await resp.json();
+          const captured = Array.isArray(data?.items)
+            ? data.items.find((it: any) => it.status === 'captured')
+            : null;
+          if (captured) {
+            const now = new Date().toISOString();
+            order.status = 'paid';
+            order.delivery_status = 'delivered';
+            order.payment_id = String(captured.id);
+            order.payment_method = captured.method ? `Razorpay (${String(captured.method).toUpperCase()})` : 'Razorpay';
+            order.verified_by_server = true;
+            order.updated_at = now;
+            grantEntitlement(order.uid, order.user_email, order.product_id, order.id, 5);
+            reconciledCount++;
+          }
+        } catch (e: any) {
+          errors.push(`${order.id}: ${e?.message || 'Reconciliation error'}`);
+        }
+      }
+
+      logAudit(admin.email, 'RAZORPAY_RECONCILE', `Checked ${pending.length} pending order(s), reconciled ${reconciledCount}`, {
+        actorRole: admin.adminRole,
+        targetType: 'payments',
+      });
+      saveDb(db);
+      return res.json({
+        success: true,
+        message: `Checked ${pending.length} pending order(s); ${reconciledCount} verified as captured on Razorpay.`,
+        data: { checked: pending.length, reconciledCount, errors },
+      });
+    } catch (err: any) {
+      const msg = err?.message || 'Reconciliation failed.';
+      const code = msg.includes('Authentication') ? 401 : msg.includes('Administrator') || msg.includes('Insufficient') ? 403 : 400;
+      return res.status(code).json({ success: false, message: msg });
+    }
+  });
+
+  // CMS Content: Public Published Read + Admin Draft/Publish Workflow
+  app.get('/api/cms/published', (_req: Request, res: Response) => {
+    return res.json({ success: true, data: { content: db.cms.published, publishedAt: db.cms.publishedAt } });
+  });
+
+  app.get('/api/admin/cms', rateLimit(60, 60_000), async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      await requireAdminPermission(sessionToken, bearerToken, 'cms:view');
+      return res.json({ success: true, data: { cms: db.cms } });
+    } catch (err: any) {
+      const msg = err?.message || 'Unable to load CMS.';
+      const code = msg.includes('Authentication') ? 401 : msg.includes('Administrator') || msg.includes('Insufficient') ? 403 : 400;
+      return res.status(code).json({ success: false, message: msg });
+    }
+  });
+
+  app.post('/api/admin/cms/draft', rateLimit(30, 60_000), async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      const admin = await requireAdminPermission(sessionToken, bearerToken, 'cms:write');
+      const incoming = req.body?.content || {};
+      if (!String(incoming.heroTitle || '').trim()) {
+        return res.status(400).json({ success: false, message: 'Hero headline is required so the storefront never renders blank.' });
+      }
+      const now = new Date().toISOString();
+      db.cms.draft = {
+        ...db.cms.draft,
+        ...incoming,
+        updatedAt: now,
+        updatedBy: admin.email,
+      };
+      db.cms.hasUnpublishedChanges = true;
+      logAudit(admin.email, 'CMS_DRAFT_SAVED', 'Saved storefront content draft', { actorRole: admin.adminRole, targetType: 'cms', targetId: 'draft' });
+      saveDb(db);
+      return res.json({ success: true, message: 'CMS draft saved.', data: { cms: db.cms } });
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to save CMS draft.';
+      const code = msg.includes('Authentication') ? 401 : msg.includes('Administrator') || msg.includes('Insufficient') ? 403 : 400;
+      return res.status(code).json({ success: false, message: msg });
+    }
+  });
+
+  app.post('/api/admin/cms/publish', rateLimit(20, 60_000), async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      const admin = await requireAdminPermission(sessionToken, bearerToken, 'cms:write');
+      const candidate = req.body?.content ? { ...db.cms.draft, ...req.body.content } : db.cms.draft;
+      if (!String(candidate.heroTitle || '').trim() || !String(candidate.heroSubtitle || '').trim()) {
+        return res.status(400).json({ success: false, message: 'Hero title and subtitle are required before publishing.' });
+      }
+      const now = new Date().toISOString();
+      db.cms.draft = { ...candidate, updatedAt: now, updatedBy: admin.email };
+      db.cms.published = { ...db.cms.draft };
+      db.cms.hasUnpublishedChanges = false;
+      db.cms.publishedAt = now;
+      db.cms.publishedBy = admin.email;
+      // Sync headline & announcement to public settings
+      db.settings.hero_title = db.cms.published.heroTitle;
+      db.settings.hero_subtitle = db.cms.published.heroSubtitle;
+      db.settings.announcement_enabled = Boolean(db.cms.published.announcementEnabled);
+      db.settings.announcement_text = db.cms.published.announcementText;
+      if (db.cms.published.supportEmail) db.settings.contact_email = db.cms.published.supportEmail;
+
+      logAudit(admin.email, 'CMS_PUBLISHED', 'Published storefront CMS changes live', { actorRole: admin.adminRole, targetType: 'cms', targetId: 'published' });
+      saveDb(db);
+      return res.json({ success: true, message: 'Storefront content published live.', data: { cms: db.cms } });
+    } catch (err: any) {
+      const msg = err?.message || 'Publish failed.';
+      const code = msg.includes('Authentication') ? 401 : msg.includes('Administrator') || msg.includes('Insufficient') ? 403 : 400;
+      return res.status(code).json({ success: false, message: msg });
+    }
+  });
+
+  // Newsletter Opt-In (Public) & Subscriber Management (Admin)
+  app.post('/api/newsletter/subscribe', rateLimit(20, 60_000), (req: Request, res: Response) => {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const name = String(req.body?.name || '').trim().slice(0, 120);
+    const consentGiven = req.body?.consentGiven !== false;
+    if (!email || !email.includes('@')) {
+      return res.status(400).json({ success: false, message: 'Please enter a valid email address.' });
+    }
+    if (!consentGiven) {
+      return res.status(400).json({ success: false, message: 'Explicit consent is required to join updates.' });
+    }
+    const existing = db.newsletterSubscribers.find((s) => s.email.toLowerCase() === email);
+    const now = new Date().toISOString();
+    if (existing) {
+      existing.status = 'subscribed';
+      existing.consentGiven = true;
+      existing.consentAt = now;
+      if (name) existing.name = name;
+    } else {
+      db.newsletterSubscribers.unshift({
+        id: genId('SUB'),
+        email,
+        name,
+        source: String(req.body?.source || 'storefront').slice(0, 60),
+        status: 'subscribed',
+        consentGiven: true,
+        consentAt: now,
+      });
+    }
+    saveDb(db);
+    return res.json({ success: true, message: 'Subscribed to NotesBazaar study alerts.' });
+  });
+
+  app.post('/api/admin/newsletter/:id/toggle', rateLimit(30, 60_000), async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      const admin = await requireAdminPermission(sessionToken, bearerToken, 'marketing:write');
+      const sub = db.newsletterSubscribers.find((s) => s.id === req.params.id);
+      if (!sub) return res.status(404).json({ success: false, message: 'Subscriber not found.' });
+      sub.status = sub.status === 'subscribed' ? 'unsubscribed' : 'subscribed';
+      if (sub.status === 'unsubscribed') sub.unsubscribedAt = new Date().toISOString();
+      logAudit(admin.email, 'NEWSLETTER_SUBSCRIBER_UPDATED', `${sub.email} -> ${sub.status}`, { actorRole: admin.adminRole, targetType: 'newsletter', targetId: sub.id });
+      saveDb(db);
+      return res.json({ success: true, data: { subscriber: sub } });
+    } catch (err: any) {
+      const msg = err?.message || 'Update failed.';
+      const code = msg.includes('Authentication') ? 401 : msg.includes('Administrator') || msg.includes('Insufficient') ? 403 : 400;
+      return res.status(code).json({ success: false, message: msg });
+    }
+  });
+
+  // Owner-Only Admin Team & RBAC Management
+  app.get('/api/admin/team', rateLimit(60, 60_000), async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      await requireAdminPermission(sessionToken, bearerToken, 'team:manage');
+      return res.json({ success: true, data: { admins: db.adminUsers } });
+    } catch (err: any) {
+      const msg = err?.message || 'Forbidden.';
+      const code = msg.includes('Authentication') ? 401 : 403;
+      return res.status(code).json({ success: false, message: msg });
+    }
+  });
+
+  app.post('/api/admin/team', rateLimit(20, 60_000), async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      const owner = await requireAdminPermission(sessionToken, bearerToken, 'team:manage');
+      const email = String(req.body?.email || '').trim().toLowerCase();
+      const uid = String(req.body?.uid || '').trim() || genId('ADM');
+      const displayName = String(req.body?.displayName || email.split('@')[0] || 'Admin').trim().slice(0, 120);
+      const role = normalizeAdminRole(req.body?.role);
+      const status = req.body?.status === 'disabled' ? 'disabled' : 'active';
+
+      if (!email || !email.includes('@')) return res.status(400).json({ success: false, message: 'Valid admin email is required.' });
+      if (FOUNDER_ADMINS.includes(email) && (role !== 'owner' || status === 'disabled')) {
+        return res.status(400).json({ success: false, message: 'Founder Owner account cannot be demoted or disabled.' });
+      }
+
+      const now = new Date().toISOString();
+      const idx = db.adminUsers.findIndex((a) => a.email.toLowerCase() === email || a.uid === uid);
+      const prev = idx >= 0 ? `${db.adminUsers[idx].role}/${db.adminUsers[idx].status}` : 'new';
+      const rec = {
+        uid: idx >= 0 ? db.adminUsers[idx].uid : uid,
+        email,
+        displayName,
+        role,
+        status,
+        isFounder: FOUNDER_ADMINS.includes(email),
+        invitedBy: idx >= 0 ? db.adminUsers[idx].invitedBy : owner.email,
+        createdAt: idx >= 0 ? db.adminUsers[idx].createdAt : now,
+        updatedAt: now,
+      };
+      if (idx >= 0) db.adminUsers[idx] = rec;
+      else db.adminUsers.push(rec);
+
+      logAudit(owner.email, 'ADMIN_TEAM_UPDATED', `${email} -> ${role} (${status})`, {
+        actorRole: owner.adminRole,
+        targetType: 'admin_user',
+        targetId: rec.uid,
+        previousValue: prev,
+        newValue: `${role}/${status}`,
+      });
+      saveDb(db);
+      return res.json({ success: true, message: 'Admin user saved.', data: { admin: rec, admins: db.adminUsers } });
+    } catch (err: any) {
+      const msg = err?.message || 'Team update failed.';
+      const code = msg.includes('Authentication') ? 401 : msg.includes('Administrator') || msg.includes('Insufficient') ? 403 : 400;
+      return res.status(code).json({ success: false, message: msg });
+    }
+  });
+
+  app.delete('/api/admin/team/:uid', rateLimit(20, 60_000), async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      const owner = await requireAdminPermission(sessionToken, bearerToken, 'team:manage');
+      const idx = db.adminUsers.findIndex((a) => a.uid === req.params.uid);
+      if (idx === -1) return res.status(404).json({ success: false, message: 'Admin user not found.' });
+      const target = db.adminUsers[idx];
+      if (target.isFounder || FOUNDER_ADMINS.includes(String(target.email || '').toLowerCase())) {
+        return res.status(400).json({ success: false, message: 'Founder Owner account cannot be removed.' });
+      }
+      db.adminUsers.splice(idx, 1);
+      logAudit(owner.email, 'ADMIN_TEAM_REMOVED', `${target.email} (${target.role})`, { actorRole: owner.adminRole, targetType: 'admin_user', targetId: target.uid });
+      saveDb(db);
+      return res.json({ success: true, message: 'Admin access revoked.', data: { admins: db.adminUsers } });
+    } catch (err: any) {
+      const msg = err?.message || 'Remove failed.';
+      const code = msg.includes('Authentication') ? 401 : msg.includes('Administrator') || msg.includes('Insufficient') ? 403 : 400;
+      return res.status(code).json({ success: false, message: msg });
+    }
+  });
+
+  // Notifications Read State
+  app.post('/api/admin/notifications/read', rateLimit(60, 60_000), async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      await requireAdminPermission(sessionToken, bearerToken, 'notifications:view');
+      const { id, all } = req.body || {};
+      if (all) {
+        db.notifications.forEach((n) => { n.read = true; });
+      } else if (id) {
+        const target = db.notifications.find((n) => n.id === id);
+        if (target) target.read = true;
+      }
+      saveDb(db);
+      return res.json({ success: true, data: { unreadCount: db.notifications.filter((n) => !n.read).length } });
+    } catch (err: any) {
+      const msg = err?.message || 'Update failed.';
+      const code = msg.includes('Authentication') ? 401 : 403;
+      return res.status(code).json({ success: false, message: msg });
+    }
+  });
+
+  // Real System Health & Diagnostics
+  app.get('/api/admin/system-health', rateLimit(60, 60_000), async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      await requireAdminPermission(sessionToken, bearerToken, 'health:view');
+      const rzp = getRazorpayConfig();
+      const privStats = getDirStats(PRIVATE_PDF_DIR);
+      const sampleStats = getDirStats(PUBLIC_SAMPLES_DIR);
+      const coverStats = getDirStats(PUBLIC_COVERS_DIR);
+      let dbSize = 0;
+      let dbReady = false;
+      try {
+        const st = fs.statSync(DB_FILE);
+        dbSize = st.size;
+        dbReady = st.isFile();
+      } catch {}
+
+      let firestoreDatabaseId = '(default)';
+      try {
+        const fbCfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
+        if (fs.existsSync(fbCfgPath)) {
+          const parsedFb = JSON.parse(fs.readFileSync(fbCfgPath, 'utf-8'));
+          if (parsedFb?.firestoreDatabaseId) firestoreDatabaseId = String(parsedFb.firestoreDatabaseId);
+        }
+      } catch {}
+
+      const lastPaid = [...db.orders].reverse().find((o) => o.status === 'paid' && Number(o.amount || 0) > 0);
+      const webhookErrors = db.webhookEvents.filter((w) => w.status === 'invalid_signature' || w.status === 'error').length;
+      const emailConfigured = Boolean(process.env.SMTP_HOST || process.env.RESEND_API_KEY || db.settings.appscript_api_url);
+
+      return res.json({
+        success: true,
+        data: {
+          checkedAt: new Date().toISOString(),
+          apiStatus: dbReady ? 'online' : 'degraded',
+          databaseFileReady: dbReady,
+          databaseSizeBytes: dbSize,
+          firebaseProjectId: FIREBASE_PROJECT_ID || 'unconfigured',
+          firestoreDatabaseId,
+          storageStats: {
+            privateVaultFiles: privStats.count,
+            privateVaultBytes: privStats.bytes,
+            sampleFiles: sampleStats.count,
+            sampleBytes: sampleStats.bytes,
+            coverFiles: coverStats.count,
+            coverBytes: coverStats.bytes,
+            totalBytes: privStats.bytes + sampleStats.bytes + coverStats.bytes,
+          },
+          razorpay: {
+            configured: rzp.liveReady,
+            mode: rzp.mode,
+            webhookSecretConfigured: Boolean(rzp.webhookSecret),
+            lastVerifiedPaymentAt: lastPaid?.updated_at || lastPaid?.created_at || null,
+            webhookErrorsCount: webhookErrors,
+          },
+          emailService: {
+            configured: emailConfigured,
+            provider: process.env.RESEND_API_KEY ? 'Resend' : process.env.SMTP_HOST ? 'SMTP' : db.settings.appscript_api_url ? 'Google Apps Script MailApp' : 'None configured',
+            note: emailConfigured
+              ? 'Email integration configured.'
+              : 'No external SMTP/transactional email provider configured yet. Support replies save internally and can be copied to send manually.',
+          },
+          counts: {
+            products: db.products.length,
+            orders: db.orders.length,
+            customers: db.users.length,
+            entitlements: db.entitlements.length,
+            openTickets: db.tickets.filter((t) => t.status !== 'resolved').length,
+            unreadNotifications: db.notifications.filter((n) => !n.read).length,
+            recentErrors: db.operationalErrors.length,
+          },
+          recentErrors: db.operationalErrors.slice(0, 25),
+        },
+      });
+    } catch (err: any) {
+      const msg = err?.message || 'Health check failed.';
+      const code = msg.includes('Authentication') ? 401 : 403;
+      return res.status(code).json({ success: false, message: msg });
+    }
+  });
+
+  // Owner-Only Sanitized Full Data Backup Export (Zero Secrets / Zero Password Hashes)
+  app.get('/api/admin/backup-export', rateLimit(10, 60_000), async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      const owner = await requireAdminPermission(sessionToken, bearerToken, 'backup:export');
+      const sanitizedBackup = {
+        exportedAt: new Date().toISOString(),
+        exportedBy: owner.email,
+        schemaVersion: '2.0',
+        products: db.products,
+        orders: db.orders,
+        payments: db.payments,
+        entitlements: db.entitlements,
+        customers: db.users.map(serializeUser),
+        coupons: db.coupons,
+        campaigns: db.campaigns,
+        tickets: db.tickets,
+        newsletterSubscribers: db.newsletterSubscribers,
+        cms: db.cms,
+        settings: db.settings,
+        adminUsers: db.adminUsers,
+        auditLogs: db.auditLogs,
+      };
+      logAudit(owner.email, 'SYSTEM_BACKUP_EXPORTED', `Exported sanitized JSON snapshot (${db.products.length} products, ${db.orders.length} orders)`, {
+        actorRole: owner.adminRole,
+        targetType: 'system',
+      });
+      saveDb(db);
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Content-Disposition', `attachment; filename="notesbazaar-backup-${new Date().toISOString().slice(0, 10)}.json"`);
+      return res.send(JSON.stringify(sanitizedBackup, null, 2));
+    } catch (err: any) {
+      const msg = err?.message || 'Backup export failed.';
+      const code = msg.includes('Authentication') ? 401 : 403;
       return res.status(code).json({ success: false, message: msg });
     }
   });
