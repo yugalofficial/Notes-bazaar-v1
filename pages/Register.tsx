@@ -52,7 +52,20 @@ const Register: React.FC = () => {
     setLoading(false);
 
     if (res.success && res.data?.user) {
-      navigate('/dashboard', { replace: true });
+      if (res.data.verificationRequired) {
+        navigate('/verify-email', {
+          replace: true,
+          state: {
+            email: res.data.user.email,
+            verificationCode: res.data.verificationCode,
+            verificationToken: res.data.verificationToken,
+            verificationUrl: res.data.verificationUrl,
+            justRegistered: true,
+          },
+        });
+      } else {
+        navigate('/dashboard', { replace: true });
+      }
     } else {
       setError(res.message || 'Unable to create account. Please try again.');
     }

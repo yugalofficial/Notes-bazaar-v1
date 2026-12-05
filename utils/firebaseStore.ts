@@ -509,6 +509,8 @@ export function uploadFileWithProgressToBackend(
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', endpoint);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
     if (idToken) {
       xhr.setRequestHeader('Authorization', `Bearer ${idToken}`);
     }

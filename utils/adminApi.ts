@@ -31,7 +31,7 @@ export interface RazorpayGatewayConfigStatus {
 }
 
 async function buildAdminHeaders(extra: Record<string, string> = {}): Promise<Record<string, string>> {
-  const headers: Record<string, string> = { ...extra };
+  const headers: Record<string, string> = { 'X-Requested-With': 'XMLHttpRequest', ...extra };
   const firebaseToken = await getFirebaseIdToken();
   if (firebaseToken) {
     headers['Authorization'] = `Bearer ${firebaseToken}`;
@@ -51,6 +51,7 @@ async function adminFetch<T = any>(
   const resp = await fetch(url, {
     method: options.method || 'GET',
     headers,
+    credentials: 'include',
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
   const parsed = await resp.json().catch(() => ({ success: false, message: `Server returned HTTP ${resp.status}` }));
@@ -106,6 +107,7 @@ export const adminApi = {
     return new Promise((resolve) => {
       const xhr = new XMLHttpRequest();
       xhr.open('POST', '/api/admin/files/upload');
+      xhr.withCredentials = true;
       Object.entries(headers).forEach(([k, v]) => xhr.setRequestHeader(k, v));
       xhr.upload.onprogress = (evt) => {
         if (evt.lengthComputable && evt.total > 0 && onProgress) {
@@ -137,11 +139,12 @@ export const adminApi = {
     const headers = await buildAdminHeaders();
     const formData = new FormData();
     formData.append('productId', productId);
-    formData.append('pdf', file);
+    formData.append('file', file);
 
     return new Promise((resolve) => {
       const xhr = new XMLHttpRequest();
-      xhr.open('POST', '/api/admin/upload-pdf');
+      xhr.open('POST', '/api/admin/upload-file');
+      xhr.withCredentials = true;
       Object.entries(headers).forEach(([k, v]) => xhr.setRequestHeader(k, v));
       xhr.upload.onprogress = (evt) => {
         if (evt.lengthComputable && evt.total > 0 && onProgress) {
@@ -174,7 +177,7 @@ export const adminApi = {
     const headers = await buildAdminHeaders();
     const resp = await fetch(
       `/api/admin/files/preview/${encodeURIComponent(folder)}/${encodeURIComponent(storedName)}`,
-      { headers }
+      { headers, credentials: 'include' }
     );
     if (!resp.ok) {
       const errJson = await resp.json().catch(() => ({}));
@@ -231,7 +234,7 @@ export const adminApi = {
   // Public CMS & Newsletter
   getPublishedCms: async (): Promise<CmsContentData | null> => {
     try {
-      const resp = await fetch('/api/cms/published');
+      const resp = await fetch('/api/cms/published', { credentials: 'include' });
       const parsed = await resp.json();
       if (!parsed?.success || !parsed?.data) return null;
       return parsed.data.content || parsed.data;
@@ -243,7 +246,8 @@ export const adminApi = {
   subscribeNewsletter: async (email: string, name: string, consentAccepted: boolean, source = 'footer') => {
     const resp = await fetch('/api/newsletter/subscribe', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+      credentials: 'include',
       body: JSON.stringify({ email, name, consentAccepted, source }),
     });
     return resp.json();
@@ -268,7 +272,7 @@ export const adminApi = {
 
   downloadOwnerBackupJson: async (): Promise<void> => {
     const headers = await buildAdminHeaders();
-    const resp = await fetch('/api/admin/backup-export', { headers });
+    const resp = await fetch('/api/admin/backup-export', { headers, credentials: 'include' });
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({}));
       throw new Error(err.message || 'Owner privileges required to export backup.');

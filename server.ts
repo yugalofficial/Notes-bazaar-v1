@@ -39,9 +39,45 @@ const DUMMY_RAZORPAY_KEY_ID = 'rzp_test_REPLACE_WITH_YOUR_KEY_ID';
 
 const FOUNDER_ADMINS = ['yugalofficial63@gmail.com', 'yugalna28@gmail.com'];
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const TOKEN_SECRET =
-  process.env.NB_TOKEN_SIGNING_SECRET ||
-  crypto.createHash('sha256').update(process.env.RAZORPAY_KEY_SECRET || 'notesbazaar-local-dev-secret-v2').digest('hex');
+const SESSION_COOKIE_NAME = 'nb_session';
+const VAULT_KEY_FILE = path.join(DATA_DIR, '.vault.key');
+
+function loadOrCreateRuntimeSecret(): string {
+  const envSecret = String(process.env.NB_TOKEN_SIGNING_SECRET || '').trim();
+  if (envSecret.length >= 32) return envSecret;
+  try {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    if (fs.existsSync(VAULT_KEY_FILE)) {
+      const stored = fs.readFileSync(VAULT_KEY_FILE, 'utf8').trim();
+      if (stored.length >= 32) return stored;
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(VAULT_KEY_FILE, generated, { encoding: 'utf8', mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
+const TOKEN_SECRET = loadOrCreateRuntimeSecret();
+
+function hashSecretToken(raw: string): string {
+  return crypto.createHash('sha256').update(String(raw || '')).digest('hex');
+}
+
+function generateEmailVerificationBundle() {
+  const verificationToken = crypto.randomBytes(24).toString('hex');
+  const verificationCode = crypto.randomBytes(3).toString('hex').toUpperCase();
+  const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
+  return {
+    verificationToken,
+    verificationCode,
+    tokenHash: hashSecretToken(verificationToken),
+    codeHash: hashSecretToken(verificationCode),
+    expiresAt,
+    verificationUrl: `/#/verify-email?token=${encodeURIComponent(verificationToken)}`,
+  };
+}
 
 interface DbStore {
   users: any[];
@@ -892,6 +928,11 @@ async function resolveAuthUser(sessionToken: string, bearerToken?: string) {
   if (bearerToken) {
     const fb = await verifyFirebaseIdToken(bearerToken);
     if (fb) return upsertFirebaseUserInLocalStore(fb);
+    try {
+      return requireUser(bearerToken);
+    } catch {
+      // Fall through to cookie / explicit sessionToken
+    }
   }
   if (sessionToken) {
     try {
@@ -1374,16 +1415,22 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
         throw new Error('An account with this email already exists. Please sign in instead.');
       }
       const uid = genId('USR');
-      const role = FOUNDER_ADMINS.includes(email) ? 'admin' : 'user';
+      const isFounder = FOUNDER_ADMINS.includes(email);
+      const role = isFounder ? 'admin' : 'user';
       const now = new Date().toISOString();
-      const user = {
+      const verifyBundle = generateEmailVerificationBundle();
+      const user: any = {
         uid,
         email,
         displayName,
         passwordHash: hashPassword(password),
         role,
         status: 'active',
-        emailVerified: true,
+        emailVerified: isFounder,
+        emailVerifyTokenHash: isFounder ? '' : verifyBundle.tokenHash,
+        emailVerifyCodeHash: isFounder ? '' : verifyBundle.codeHash,
+        emailVerifyExpiresAt: isFounder ? 0 : verifyBundle.expiresAt,
+        emailVerifySentAt: Date.now(),
         membershipType: 'none',
         referralCode: `NB-${uid.slice(-6)}`,
         phone: String(p.phone || '').slice(0, 20),
@@ -1395,7 +1442,24 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
       logAudit(email, 'USER_REGISTER', 'Account created', { actorRole: 'customer', targetType: 'customer', targetId: uid });
       saveDb(db);
       const sessionToken = createSignedToken({ uid, email, role });
-      return { message: 'Account created successfully.', data: { token: sessionToken, user: serializeUser(user) } };
+      const smtpConfigured = Boolean(process.env.SMTP_HOST && process.env.SMTP_USER);
+      return {
+        message: isFounder
+          ? 'Founder account created successfully.'
+          : 'Account created! Please verify your email address to complete setup.',
+        data: {
+          token: sessionToken,
+          user: serializeUser(user),
+          verificationRequired: !user.emailVerified,
+          ...(!user.emailVerified && !smtpConfigured
+            ? {
+                verificationToken: verifyBundle.verificationToken,
+                verificationCode: verifyBundle.verificationCode,
+                verificationUrl: verifyBundle.verificationUrl,
+              }
+            : {}),
+        },
+      };
     }
 
     case 'login': {
@@ -1446,11 +1510,18 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
       logAudit(email, requireAdminRole ? 'ADMIN_LOGIN' : 'USER_LOGIN', 'Signed in');
       saveDb(db);
       const sessionToken = createSignedToken({ uid: user.uid, email: user.email, role: user.role });
-      return { message: 'Signed in successfully.', data: { token: sessionToken, user: serializeUser(user) } };
+      return {
+        message: 'Signed in successfully.',
+        data: {
+          token: sessionToken,
+          user: serializeUser(user),
+          verificationRequired: !user.emailVerified,
+        },
+      };
     }
 
     case 'logout': {
-      const decoded = verifySignedToken(token);
+      const decoded = verifySignedToken(token) || (bearerToken ? verifySignedToken(bearerToken) : null);
       if (decoded?.jti) revokedJtis.add(decoded.jti);
       return { message: 'Signed out successfully.', data: { loggedOut: true } };
     }
@@ -1460,8 +1531,101 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
       return { message: 'Session active.', data: { user: serializeUser(user) } };
     }
 
-    case 'verifyEmail':
-      return { message: 'Email verified.', data: { verified: true } };
+    case 'verifyEmail': {
+      const rawToken = String(p.verificationToken || p.token || '').trim();
+      const rawCode = String(p.code || '').trim().toUpperCase();
+      const rawEmail = String(p.email || '').trim().toLowerCase();
+      const authUser = await resolveAuthUser(token, bearerToken);
+
+      let matchedUser: any = null;
+      if (rawToken) {
+        const hashed = hashSecretToken(rawToken);
+        matchedUser = db.users.find(
+          (u) =>
+            u.emailVerifyTokenHash &&
+            timingSafeHexCompare(String(u.emailVerifyTokenHash), hashed) &&
+            Number(u.emailVerifyExpiresAt || 0) > Date.now()
+        );
+      } else if (rawCode) {
+        const targetEmail = rawEmail || authUser?.email?.toLowerCase() || '';
+        if (!targetEmail) throw new Error('Email address is required when verifying with a code.');
+        const hashedCode = hashSecretToken(rawCode);
+        matchedUser = db.users.find(
+          (u) =>
+            u.email.toLowerCase() === targetEmail &&
+            u.emailVerifyCodeHash &&
+            timingSafeHexCompare(String(u.emailVerifyCodeHash), hashedCode) &&
+            Number(u.emailVerifyExpiresAt || 0) > Date.now()
+        );
+      } else {
+        throw new Error('Verification token or 6-character code is required.');
+      }
+
+      if (!matchedUser) {
+        throw new Error('Verification link or code is invalid or expired. Please request a fresh code.');
+      }
+
+      matchedUser.emailVerified = true;
+      matchedUser.emailVerifyTokenHash = '';
+      matchedUser.emailVerifyCodeHash = '';
+      matchedUser.emailVerifyExpiresAt = 0;
+      matchedUser.updatedAt = new Date().toISOString();
+      logAudit(matchedUser.email, 'EMAIL_VERIFIED', 'User verified email address', {
+        actorRole: 'customer',
+        targetType: 'customer',
+        targetId: matchedUser.uid,
+      });
+      saveDb(db);
+      return {
+        message: 'Email address verified successfully.',
+        data: { verified: true, user: serializeUser(matchedUser) },
+      };
+    }
+
+    case 'resendVerification': {
+      const authUser = await resolveAuthUser(token, bearerToken);
+      const email = String(authUser?.email || p.email || '').trim().toLowerCase();
+      if (!email || !email.includes('@')) throw new Error('Please enter a valid email address.');
+      const user = db.users.find((u) => u.email.toLowerCase() === email);
+      if (!user) {
+        return {
+          message: 'If an unverified account exists for this email, a fresh verification code has been issued.',
+          data: { sent: true },
+        };
+      }
+      if (user.emailVerified) {
+        return {
+          message: 'This email address is already verified.',
+          data: { sent: false, alreadyVerified: true, user: serializeUser(user) },
+        };
+      }
+      const lastSent = Number(user.emailVerifySentAt || 0);
+      if (lastSent > 0 && Date.now() - lastSent < 15_000) {
+        throw new Error('Please wait a few seconds before requesting another verification code.');
+      }
+      const verifyBundle = generateEmailVerificationBundle();
+      user.emailVerifyTokenHash = verifyBundle.tokenHash;
+      user.emailVerifyCodeHash = verifyBundle.codeHash;
+      user.emailVerifyExpiresAt = verifyBundle.expiresAt;
+      user.emailVerifySentAt = Date.now();
+      user.updatedAt = new Date().toISOString();
+      logAudit(user.email, 'EMAIL_VERIFICATION_RESENT', 'New verification token issued');
+      saveDb(db);
+      const smtpConfigured = Boolean(process.env.SMTP_HOST && process.env.SMTP_USER);
+      return {
+        message: 'A new email verification link and code have been generated.',
+        data: {
+          sent: true,
+          ...(!smtpConfigured
+            ? {
+                verificationToken: verifyBundle.verificationToken,
+                verificationCode: verifyBundle.verificationCode,
+                verificationUrl: verifyBundle.verificationUrl,
+              }
+            : {}),
+        },
+      };
+    }
 
     case 'requestPasswordReset': {
       const email = String(p.email || '').trim().toLowerCase();
@@ -1469,14 +1633,19 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
       let devToken: string | undefined;
       if (user) {
         devToken = crypto.randomBytes(5).toString('hex').toUpperCase();
-        user.resetToken = devToken;
+        user.resetTokenHash = hashSecretToken(devToken);
         user.resetExpiresAt = Date.now() + 30 * 60 * 1000;
         logAudit(email, 'PASSWORD_RESET_REQUESTED', 'Reset token issued');
         saveDb(db);
       }
+      const smtpConfigured = Boolean(process.env.SMTP_HOST && process.env.SMTP_USER);
       return {
         message: 'If an account matches this email, a password reset code has been generated.',
-        data: { requested: true, message: 'Reset token issued.', ...(isProduction ? {} : { devResetToken: devToken }) },
+        data: {
+          requested: true,
+          message: 'Reset token issued.',
+          ...(!smtpConfigured && devToken ? { devResetToken: devToken } : {}),
+        },
       };
     }
 
@@ -1485,12 +1654,18 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
       const resetToken = String(p.resetToken || '').trim().toUpperCase();
       const newPassword = String(p.newPassword || '');
       if (newPassword.length < 8) throw new Error('New password must be at least 8 characters long.');
+      const tokenHash = hashSecretToken(resetToken);
       const user = db.users.find(
-        (u) => u.email.toLowerCase() === email && u.resetToken === resetToken && Number(u.resetExpiresAt || 0) > Date.now()
+        (u) =>
+          u.email.toLowerCase() === email &&
+          ((u.resetTokenHash && timingSafeHexCompare(String(u.resetTokenHash), tokenHash)) ||
+            (u.resetToken && u.resetToken === resetToken)) &&
+          Number(u.resetExpiresAt || 0) > Date.now()
       );
       if (!user) throw new Error('Invalid or expired password reset code.');
       user.passwordHash = hashPassword(newPassword);
       user.resetToken = '';
+      user.resetTokenHash = '';
       user.resetExpiresAt = 0;
       user.updatedAt = new Date().toISOString();
       logAudit(email, 'PASSWORD_RESET_COMPLETED', 'Password updated');
@@ -1512,6 +1687,31 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
       user.updatedAt = new Date().toISOString();
       saveDb(db);
       return { message: 'Profile updated.', data: { user: serializeUser(user) } };
+    }
+
+    case 'deleteAccount': {
+      const user = await requireAuthUser(token, bearerToken);
+      if (FOUNDER_ADMINS.includes(String(user.email || '').toLowerCase())) {
+        throw new Error('Founder administrator accounts cannot be deactivated from self-service.');
+      }
+      if (user.passwordHash) {
+        const currentPassword = String(p.currentPassword || '');
+        if (!currentPassword || !verifyPassword(currentPassword, user.passwordHash)) {
+          throw new Error('Please enter your current password to confirm account deactivation.');
+        }
+      }
+      user.status = 'suspended';
+      user.passwordHash = '';
+      user.updatedAt = new Date().toISOString();
+      const decoded = verifySignedToken(token) || (bearerToken ? verifySignedToken(bearerToken) : null);
+      if (decoded?.jti) revokedJtis.add(decoded.jti);
+      logAudit(user.email, 'ACCOUNT_DEACTIVATED', 'User deactivated their own account', {
+        actorRole: 'customer',
+        targetType: 'customer',
+        targetId: user.uid,
+      });
+      saveDb(db);
+      return { message: 'Account deactivated and session signed out.', data: { deleted: true } };
     }
 
     case 'validateCoupon': {
@@ -1631,7 +1831,13 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
       });
       const rzpData = await rzpResp.json();
       if (!rzpResp.ok || !rzpData?.id) {
-        throw new Error(rzpData?.error?.description || 'Failed to create Razorpay order.');
+        const rawDesc = String(rzpData?.error?.description || 'Failed to create Razorpay order.');
+        if (/access denied|authentication failed/i.test(rawDesc)) {
+          throw new Error(
+            `Razorpay rejected the configured ${cfg.mode.toUpperCase()} API key (${rawDesc}). Regenerate an active Test/Live key pair in Razorpay Dashboard → Settings → API Keys and update it in Admin → Payments → Gateway Keys.`
+          );
+        }
+        throw new Error(rawDesc);
       }
       const rzpOrderId = String(rzpData.id);
       const mode: 'live' | 'test' = cfg.keyId.startsWith('rzp_live_') ? 'live' : 'test';
@@ -1837,8 +2043,47 @@ async function handleUnifiedAction(action: string, token: string, payload: Recor
       if (user.role !== 'admin' && order.user_email.toLowerCase() !== user.email.toLowerCase()) {
         throw new Error('Unauthorized.');
       }
+
+      if (order.status !== 'paid' && order.razorpay_order_id) {
+        const cfg = getRazorpayConfig();
+        if (cfg.liveReady) {
+          try {
+            const authHeader = Buffer.from(`${cfg.keyId}:${cfg.keySecret}`).toString('base64');
+            const rzpRes = await fetch(
+              `https://api.razorpay.com/v1/orders/${encodeURIComponent(order.razorpay_order_id)}/payments`,
+              { headers: { Authorization: `Basic ${authHeader}` } }
+            );
+            if (rzpRes.ok) {
+              const rzpData = (await rzpRes.json()) as any;
+              const items: any[] = Array.isArray(rzpData?.items) ? rzpData.items : [];
+              const paidPayment = items.find((item) => item.status === 'captured' || item.status === 'authorized');
+              if (paidPayment) {
+                const now = new Date().toISOString();
+                order.status = 'paid';
+                order.delivery_status = 'delivered';
+                order.payment_id = String(paidPayment.id || '');
+                order.payment_method = paidPayment.method
+                  ? `Razorpay (${String(paidPayment.method).toUpperCase()})`
+                  : 'Razorpay';
+                order.verified_by_server = true;
+                order.updated_at = now;
+                grantEntitlement(order.uid, order.user_email, order.product_id, order.id, 5);
+                logAudit(user.email, 'ORDER_RECONCILED_LIVE', {
+                  orderId: order.id,
+                  razorpayOrderId: order.razorpay_order_id,
+                  paymentId: paidPayment.id,
+                });
+                saveDb(db);
+              }
+            }
+          } catch (err: any) {
+            recordOperationalError('razorpay_reconcile', err?.message || 'Razorpay reconcile check failed');
+          }
+        }
+      }
+
       return {
-        message: order.status === 'paid' ? 'Order is already paid.' : 'Order status checked.',
+        message: order.status === 'paid' ? 'Order payment confirmed and unlocked.' : 'Order is still awaiting payment confirmation.',
         data: { reconciled: order.status === 'paid', status: order.status, orderId: order.id },
       };
     }
@@ -2522,7 +2767,102 @@ async function startServer() {
     next();
   });
 
-  app.use(cors());
+  const allowedOriginCheck = (origin?: string): boolean => {
+    if (!origin) return true; // Same-origin or server-side requests
+    try {
+      const parsed = new URL(origin);
+      const host = parsed.hostname.toLowerCase();
+      if (host === 'localhost' || host === '127.0.0.1') return true;
+      if (host.endsWith('.run.app')) return true;
+      const appUrl = String(process.env.APP_URL || '').trim();
+      if (appUrl) {
+        const configuredHost = new URL(appUrl).hostname.toLowerCase();
+        if (host === configuredHost) return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  };
+
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+        if (allowedOriginCheck(origin)) return callback(null, true);
+        return callback(new Error('Origin not allowed by CORS policy'));
+      },
+      credentials: true,
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Session-Token', 'X-Requested-With', 'X-CSRF-Token'],
+    })
+  );
+
+  function parseCookies(req: Request): Record<string, string> {
+    const raw = String(req.headers.cookie || '');
+    const out: Record<string, string> = {};
+    if (!raw) return out;
+    for (const part of raw.split(';')) {
+      const idx = part.indexOf('=');
+      if (idx <= 0) continue;
+      const k = part.slice(0, idx).trim();
+      const v = part.slice(idx + 1).trim();
+      try {
+        out[k] = decodeURIComponent(v);
+      } catch {
+        out[k] = v;
+      }
+    }
+    return out;
+  }
+
+  function setSessionCookie(res: Response, sessionToken: string) {
+    const maxAgeSec = Math.floor(SESSION_TTL_MS / 1000);
+    // Partitioned + SameSite=None + Secure works inside AI Studio HTTPS preview iframes AND top-level HTTPS
+    const attrs = [
+      `${SESSION_COOKIE_NAME}=${encodeURIComponent(sessionToken)}`,
+      'Path=/',
+      'HttpOnly',
+      'SameSite=None',
+      'Secure',
+      'Partitioned',
+      `Max-Age=${maxAgeSec}`,
+    ];
+    res.setHeader('Set-Cookie', attrs.join('; '));
+  }
+
+  function clearSessionCookie(res: Response) {
+    const attrs = [
+      `${SESSION_COOKIE_NAME}=`,
+      'Path=/',
+      'HttpOnly',
+      'SameSite=None',
+      'Secure',
+      'Partitioned',
+      'Max-Age=0',
+    ];
+    res.setHeader('Set-Cookie', attrs.join('; '));
+  }
+
+  // CSRF defense for cookie-authenticated state-changing requests
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const method = req.method.toUpperCase();
+    if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return next();
+    if (req.path.startsWith('/api/webhooks/') || req.path.startsWith('/api/razorpay/webhook')) return next();
+    const cookies = parseCookies(req);
+    const hasSessionCookie = Boolean(cookies[SESSION_COOKIE_NAME]);
+    const hasExplicitAuth = Boolean(req.headers.authorization || req.headers['x-session-token']);
+    if (hasSessionCookie && !hasExplicitAuth) {
+      const origin = String(req.headers.origin || '');
+      const xrw = String(req.headers['x-requested-with'] || '');
+      if (origin && !allowedOriginCheck(origin)) {
+        return res.status(403).json({ success: false, message: 'Cross-site request blocked.' });
+      }
+      if (!xrw && !origin) {
+        return res.status(403).json({ success: false, message: 'Missing CSRF header for cookie-authenticated request.' });
+      }
+    }
+    return next();
+  });
 
   // Razorpay Webhook with strict raw-body HMAC-SHA256 verification & idempotency
   const handleRazorpayWebhook = (req: Request, res: Response) => {
@@ -2655,7 +2995,8 @@ async function startServer() {
   function extractTokens(req: Request): { sessionToken: string; bearerToken: string } {
     const authHeader = String(req.headers.authorization || '');
     const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const sessionToken = String(req.headers['x-session-token'] || '');
+    const cookies = parseCookies(req);
+    const sessionToken = String(req.headers['x-session-token'] || cookies[SESSION_COOKIE_NAME] || '');
     return { sessionToken, bearerToken };
   }
 
@@ -2972,6 +3313,154 @@ async function startServer() {
   // Larger JSON limit to support Admin base64 PDF upload up to ~20 MB
   app.use(express.json({ limit: '25mb' }));
   app.use(express.text({ type: 'text/plain', limit: '25mb' }));
+
+  // ==================== DEDICATED AUTH & ACCOUNT REST ENDPOINTS (/api/auth/*) ====================
+  app.get('/api/auth/csrf', (_req: Request, res: Response) => {
+    const csrfToken = createSignedToken({ purpose: 'csrf' }, 60 * 60 * 1000);
+    return res.json({ success: true, data: { csrfToken } });
+  });
+
+  app.get('/api/auth/session', async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      const user = await resolveAuthUser(sessionToken, bearerToken);
+      if (!user) {
+        return res.json({ success: true, data: { authenticated: false, user: null } });
+      }
+      return res.json({
+        success: true,
+        data: { authenticated: true, user: serializeUser(user) },
+      });
+    } catch {
+      return res.json({ success: true, data: { authenticated: false, user: null } });
+    }
+  });
+
+  app.post('/api/auth/register', rateLimit(20, 60_000), async (req: Request, res: Response) => {
+    try {
+      const result = await handleUnifiedAction('register', '', req.body || {});
+      const issuedToken = (result.data as { token?: string } | null)?.token;
+      if (issuedToken) setSessionCookie(res, String(issuedToken));
+      return res.status(201).json({ success: true, message: result.message, data: result.data, error: null });
+    } catch (err: any) {
+      const msg = err?.message || 'Registration failed.';
+      return res.status(400).json({ success: false, message: msg, data: null, error: msg });
+    }
+  });
+
+  app.post('/api/auth/login', rateLimit(20, 60_000), async (req: Request, res: Response) => {
+    try {
+      const result = await handleUnifiedAction('login', '', req.body || {});
+      const issuedToken = (result.data as { token?: string } | null)?.token;
+      if (issuedToken) setSessionCookie(res, String(issuedToken));
+      return res.json({ success: true, message: result.message, data: result.data, error: null });
+    } catch (err: any) {
+      const msg = err?.message || 'Sign-in failed.';
+      return res.status(401).json({ success: false, message: msg, data: null, error: msg });
+    }
+  });
+
+  app.post('/api/auth/logout', async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      await handleUnifiedAction('logout', sessionToken, {}, bearerToken);
+      clearSessionCookie(res);
+      return res.json({ success: true, message: 'Signed out successfully.', data: { loggedOut: true }, error: null });
+    } catch (err: any) {
+      clearSessionCookie(res);
+      return res.json({ success: true, message: 'Signed out.', data: { loggedOut: true }, error: null });
+    }
+  });
+
+  app.post('/api/auth/verify-email', rateLimit(20, 60_000), async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      const result = await handleUnifiedAction('verifyEmail', sessionToken, req.body || {}, bearerToken);
+      return res.json({ success: true, message: result.message, data: result.data, error: null });
+    } catch (err: any) {
+      const msg = err?.message || 'Email verification failed.';
+      return res.status(400).json({ success: false, message: msg, data: null, error: msg });
+    }
+  });
+
+  app.get('/api/auth/verify-email', rateLimit(20, 60_000), async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      const tokenParam = String(req.query.token || '');
+      const result = await handleUnifiedAction('verifyEmail', sessionToken, { verificationToken: tokenParam }, bearerToken);
+      return res.json({ success: true, message: result.message, data: result.data, error: null });
+    } catch (err: any) {
+      const msg = err?.message || 'Email verification failed.';
+      return res.status(400).json({ success: false, message: msg, data: null, error: msg });
+    }
+  });
+
+  app.post('/api/auth/resend-verification', rateLimit(10, 60_000), async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      const result = await handleUnifiedAction('resendVerification', sessionToken, req.body || {}, bearerToken);
+      return res.json({ success: true, message: result.message, data: result.data, error: null });
+    } catch (err: any) {
+      const msg = err?.message || 'Could not resend verification code.';
+      return res.status(400).json({ success: false, message: msg, data: null, error: msg });
+    }
+  });
+
+  app.post('/api/auth/forgot-password', rateLimit(10, 60_000), async (req: Request, res: Response) => {
+    try {
+      const result = await handleUnifiedAction('requestPasswordReset', '', req.body || {});
+      return res.json({ success: true, message: result.message, data: result.data, error: null });
+    } catch (err: any) {
+      const msg = err?.message || 'Password reset request failed.';
+      return res.status(400).json({ success: false, message: msg, data: null, error: msg });
+    }
+  });
+
+  app.post('/api/auth/reset-password', rateLimit(15, 60_000), async (req: Request, res: Response) => {
+    try {
+      const result = await handleUnifiedAction('resetPassword', '', req.body || {});
+      return res.json({ success: true, message: result.message, data: result.data, error: null });
+    } catch (err: any) {
+      const msg = err?.message || 'Password reset failed.';
+      return res.status(400).json({ success: false, message: msg, data: null, error: msg });
+    }
+  });
+
+  app.get('/api/auth/account', async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      const user = await requireAuthUser(sessionToken, bearerToken);
+      return res.json({ success: true, message: 'Account loaded.', data: { user: serializeUser(user) }, error: null });
+    } catch (err: any) {
+      const msg = err?.message || 'Authentication required.';
+      return res.status(401).json({ success: false, message: msg, data: null, error: msg });
+    }
+  });
+
+  app.patch('/api/auth/account', rateLimit(20, 60_000), async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      const result = await handleUnifiedAction('updateProfile', sessionToken, req.body || {}, bearerToken);
+      return res.json({ success: true, message: result.message, data: result.data, error: null });
+    } catch (err: any) {
+      const msg = err?.message || 'Profile update failed.';
+      const code = msg.includes('Authentication') ? 401 : 400;
+      return res.status(code).json({ success: false, message: msg, data: null, error: msg });
+    }
+  });
+
+  app.delete('/api/auth/account', rateLimit(10, 60_000), async (req: Request, res: Response) => {
+    try {
+      const { sessionToken, bearerToken } = extractTokens(req);
+      const result = await handleUnifiedAction('deleteAccount', sessionToken, req.body || {}, bearerToken);
+      clearSessionCookie(res);
+      return res.json({ success: true, message: result.message, data: result.data, error: null });
+    } catch (err: any) {
+      const msg = err?.message || 'Account deactivation failed.';
+      const code = msg.includes('Authentication') ? 401 : 400;
+      return res.status(code).json({ success: false, message: msg, data: null, error: msg });
+    }
+  });
 
   // ADMIN ONLY: Keep Express pricing & sample PDFs synced with Firestore Admin CRUD
   app.post('/api/admin/sync-product', rateLimit(60, 60_000), async (req: Request, res: Response) => {
@@ -3950,7 +4439,10 @@ async function startServer() {
       const latencyMs = Date.now() - started;
       const body = await resp.json().catch(() => ({}));
       if (!resp.ok) {
-        const desc = body?.error?.description || `Razorpay rejected the credentials (HTTP ${resp.status}).`;
+        const rawDesc = String(body?.error?.description || `Razorpay rejected the credentials (HTTP ${resp.status}).`);
+        const desc = /access denied|authentication failed/i.test(rawDesc)
+          ? `Razorpay returned "${rawDesc}" for ${cfg.keyId}. Verify this key is active (not regenerated/revoked) in Razorpay Dashboard → Settings → API Keys and that your Razorpay Test Mode account is enabled.`
+          : rawDesc;
         return res.status(400).json({ success: false, message: desc, data: { connected: false, mode: cfg.mode, latencyMs } });
       }
       return res.json({
@@ -3965,7 +4457,7 @@ async function startServer() {
     }
   });
 
-  // Unified API Router supporting both Firebase Auth Bearer tokens and session tokens
+  // Unified API Router supporting HttpOnly session cookies, Firebase Auth Bearer tokens, and session tokens
   app.post('/api/gas', rateLimit(120, 60_000), async (req: Request, res: Response) => {
     try {
       let body = req.body;
@@ -3980,12 +4472,20 @@ async function startServer() {
       if (!action) {
         return res.status(400).json({ success: false, message: 'Missing API action.', data: null, error: 'MISSING_ACTION' });
       }
-      const { bearerToken } = extractTokens(req);
-      const result = await handleUnifiedAction(String(action), String(token || ''), payload || {}, bearerToken);
+      const { sessionToken: cookieOrHeaderToken, bearerToken } = extractTokens(req);
+      const effectiveToken = String(token || cookieOrHeaderToken || '');
+      const result = await handleUnifiedAction(String(action), effectiveToken, payload || {}, bearerToken);
+      const issuedToken = (result.data as { token?: string } | null)?.token;
+      if ((action === 'register' || action === 'login') && issuedToken) {
+        setSessionCookie(res, String(issuedToken));
+      } else if (action === 'logout' || action === 'deleteAccount') {
+        clearSessionCookie(res);
+      }
       return res.json({ success: true, message: result.message, data: result.data, error: null });
     } catch (err: any) {
       const msg = err?.message || 'Request failed.';
-      return res.status(400).json({ success: false, message: msg, data: null, error: msg });
+      const status = msg.includes('Authentication required') ? 401 : msg.includes('Administrator privileges') ? 403 : 400;
+      return res.status(status).json({ success: false, message: msg, data: null, error: msg });
     }
   });
 

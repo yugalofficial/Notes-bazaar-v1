@@ -30,9 +30,17 @@ import {
   getFirebaseIdToken,
 } from './firebaseStore';
 
-const SESSION_TOKEN_KEY = 'nb_session_token_v2';
+const LEGACY_SESSION_TOKEN_KEY = 'nb_session_token_v2';
 const SESSION_USER_KEY = 'notesbazaar_active_user';
 const APPSCRIPT_URL_KEY = 'notesbazaar_appscript_url';
+
+// Custom session tokens are kept strictly in JS memory; persistent sessions use the server's HttpOnly cookie.
+let inMemorySessionToken = '';
+try {
+  if (typeof window !== 'undefined' && window.localStorage) {
+    window.localStorage.removeItem(LEGACY_SESSION_TOKEN_KEY);
+  }
+} catch {}
 
 export const AUTH_CHANGE_EVENT = 'nb:auth-change';
 
@@ -43,19 +51,14 @@ export function emitAuthChange(user: User | null) {
 }
 
 export function getAuthToken(): string {
-  try {
-    return localStorage.getItem(SESSION_TOKEN_KEY) || '';
-  } catch {
-    return '';
-  }
+  return inMemorySessionToken;
 }
 
 export function setAuthToken(token: string | null) {
+  inMemorySessionToken = token ? String(token) : '';
   try {
-    if (token) {
-      localStorage.setItem(SESSION_TOKEN_KEY, token);
-    } else {
-      localStorage.removeItem(SESSION_TOKEN_KEY);
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(LEGACY_SESSION_TOKEN_KEY);
     }
   } catch {}
 }
@@ -203,13 +206,19 @@ export async function apiRequest<T = any>(
       // text/plain prevents CORS preflight failure on Google Apps Script Web Apps
       'Content-Type': isAppsScript ? 'text/plain;charset=utf-8' : 'application/json',
     };
+    if (!isAppsScript) {
+      headers['X-Requested-With'] = 'XMLHttpRequest';
+    }
     if (firebaseIdToken) {
       headers['Authorization'] = `Bearer ${firebaseIdToken}`;
+    } else if (!isAppsScript && token) {
+      headers['X-Session-Token'] = token;
     }
 
     const response = await fetch(url, {
       method: 'POST',
       headers,
+      ...(isAppsScript ? {} : { credentials: 'include' as RequestCredentials }),
       body: JSON.stringify({
         action,
         token,
@@ -247,6 +256,62 @@ export async function apiRequest<T = any>(
       message: isAbort
         ? 'The server took too long to respond. Please retry.'
         : err?.message || 'Unable to reach NotesBazaar backend server.',
+      data: null,
+      error: isAbort ? 'TIMEOUT' : 'NETWORK_ERROR',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function authRestRequest<T = any>(
+  path: string,
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE' = 'GET',
+  body?: Record<string, any>,
+  options?: { skipAuth?: boolean; timeoutMs?: number }
+): Promise<ApiResponse<T>> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options?.timeoutMs || 20000);
+  try {
+    const headers: Record<string, string> = {
+      'X-Requested-With': 'XMLHttpRequest',
+    };
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+    }
+    if (!options?.skipAuth) {
+      const firebaseIdToken = await getFirebaseIdToken();
+      const memToken = getAuthToken();
+      if (firebaseIdToken) headers['Authorization'] = `Bearer ${firebaseIdToken}`;
+      if (memToken) headers['X-Session-Token'] = memToken;
+    }
+    const resp = await fetch(path, {
+      method,
+      headers,
+      credentials: 'include',
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
+    const parsed = await resp.json().catch(() => null);
+    if (!parsed) {
+      return {
+        success: false,
+        message: `Unexpected auth server response (HTTP ${resp.status}).`,
+        data: null,
+        error: 'INVALID_SERVER_RESPONSE',
+      };
+    }
+    return {
+      success: Boolean(parsed.success && resp.ok),
+      message: parsed.message || (resp.ok ? 'OK' : 'Authentication request failed.'),
+      data: (parsed.data ?? null) as T,
+      error: parsed.success && resp.ok ? null : parsed.error || parsed.message || 'AUTH_ERROR',
+    };
+  } catch (err: any) {
+    const isAbort = err?.name === 'AbortError';
+    return {
+      success: false,
+      message: isAbort ? 'Authentication request timed out. Please retry.' : err?.message || 'Unable to reach auth server.',
       data: null,
       error: isAbort ? 'TIMEOUT' : 'NETWORK_ERROR',
     };
@@ -369,7 +434,9 @@ export const apiClient = {
 
   async downloadFreeSample(productId: string, suggestedFileName?: string): Promise<{ success: boolean; message: string }> {
     try {
-      const resp = await fetch(`/api/samples/${encodeURIComponent(productId)}`);
+      const resp = await fetch(`/api/samples/${encodeURIComponent(productId)}`, {
+        credentials: 'include',
+      });
       if (!resp.ok) {
         const err = await resp.json().catch(() => ({}));
         return { success: false, message: err?.message || 'Sample preview PDF is not available yet.' };
@@ -400,12 +467,13 @@ export const apiClient = {
       const sessionToken = getAuthToken();
       const qs = new URLSearchParams();
       if (downloadToken) qs.set('dlToken', downloadToken);
-      const headers: Record<string, string> = {};
+      const headers: Record<string, string> = { 'X-Requested-With': 'XMLHttpRequest' };
       if (fbToken) headers['Authorization'] = `Bearer ${fbToken}`;
       else if (sessionToken) headers['X-Session-Token'] = sessionToken;
 
       const resp = await fetch(`/api/downloads/${encodeURIComponent(productId)}${qs.toString() ? `?${qs.toString()}` : ''}`, {
         headers,
+        credentials: 'include',
       });
       if (resp.ok) {
         const blob = await resp.blob();
@@ -440,12 +508,16 @@ export const apiClient = {
     try {
       const fbToken = await getFirebaseIdToken();
       const sessionToken = getAuthToken();
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      };
       if (fbToken) headers['Authorization'] = `Bearer ${fbToken}`;
       if (sessionToken) headers['X-Session-Token'] = sessionToken;
       const resp = await fetch('/api/admin/sync-product', {
         method: 'POST',
         headers,
+        credentials: 'include',
         body: JSON.stringify(product),
       });
       return resp.ok;
@@ -458,12 +530,13 @@ export const apiClient = {
     try {
       const fbToken = await getFirebaseIdToken();
       const sessionToken = getAuthToken();
-      const headers: Record<string, string> = {};
+      const headers: Record<string, string> = { 'X-Requested-With': 'XMLHttpRequest' };
       if (fbToken) headers['Authorization'] = `Bearer ${fbToken}`;
       if (sessionToken) headers['X-Session-Token'] = sessionToken;
       const resp = await fetch(`/api/admin/product/${encodeURIComponent(productId)}`, {
         method: 'DELETE',
         headers,
+        credentials: 'include',
       });
       return resp.ok;
     } catch {
@@ -475,7 +548,7 @@ export const apiClient = {
     const defaults: SiteSettings = {
       business_name: 'NotesBazaar',
       brand_tagline: 'Your Success Partner',
-      razorpay_key: (import.meta as any).env?.VITE_RAZORPAY_KEY_ID || '',
+      razorpay_key: '',
       razorpay_mode: 'test',
       enable_razorpay: true,
       enable_paypal: false,
@@ -499,10 +572,22 @@ export const apiClient = {
   },
 
   async getCurrentSession(): Promise<User | null> {
-    const token = getAuthToken();
-    if (!token) {
+    const { isAppsScript } = getApiEndpoint();
+    if (!isAppsScript && !isStaticOnlyHost()) {
+      const res = await authRestRequest<{ authenticated: boolean; user: User | null }>('/api/auth/session', 'GET');
+      if (res.success && res.data?.authenticated && res.data?.user) {
+        setCachedUser(res.data.user);
+        return res.data.user;
+      }
+      if (res.error === 'NETWORK_ERROR' || res.error === 'TIMEOUT') {
+        return getCachedUser();
+      }
+      setAuthToken(null);
+      setCachedUser(null);
       return null;
     }
+    const token = getAuthToken();
+    if (!token) return null;
     const res = await apiRequest<{ user: User }>('getMe', {});
     if (res.success && res.data?.user) {
       setCachedUser(res.data.user);
@@ -511,14 +596,30 @@ export const apiClient = {
     if (res.error === 'NETWORK_ERROR' || res.error === 'TIMEOUT') {
       return getCachedUser();
     }
-    // Token invalid/expired
     setAuthToken(null);
     setCachedUser(null);
     return null;
   },
 
   async register(params: { email: string; password: string; displayName: string; phone?: string }) {
-    const res = await apiRequest<{ token: string; user: User }>('register', params, { skipAuth: true });
+    const { isAppsScript } = getApiEndpoint();
+    const res = !isAppsScript && !isStaticOnlyHost()
+      ? await authRestRequest<{
+          token: string;
+          user: User;
+          verificationRequired?: boolean;
+          verificationToken?: string;
+          verificationCode?: string;
+          verificationUrl?: string;
+        }>('/api/auth/register', 'POST', params, { skipAuth: true })
+      : await apiRequest<{
+          token: string;
+          user: User;
+          verificationRequired?: boolean;
+          verificationToken?: string;
+          verificationCode?: string;
+          verificationUrl?: string;
+        }>('register', params, { skipAuth: true });
     if (res.success && res.data?.token && res.data?.user) {
       setAuthToken(res.data.token);
       setCachedUser(res.data.user);
@@ -527,7 +628,15 @@ export const apiClient = {
   },
 
   async login(params: { email: string; password: string; requireAdmin?: boolean }) {
-    const res = await apiRequest<{ token: string; user: User }>('login', params, { skipAuth: true });
+    const { isAppsScript } = getApiEndpoint();
+    const res = !isAppsScript && !isStaticOnlyHost()
+      ? await authRestRequest<{ token: string; user: User; verificationRequired?: boolean }>(
+          '/api/auth/login',
+          'POST',
+          params,
+          { skipAuth: true }
+        )
+      : await apiRequest<{ token: string; user: User; verificationRequired?: boolean }>('login', params, { skipAuth: true });
     if (res.success && res.data?.token && res.data?.user) {
       setAuthToken(res.data.token);
       setCachedUser(res.data.user);
@@ -536,28 +645,71 @@ export const apiClient = {
   },
 
   async logout() {
-    const token = getAuthToken();
-    if (token) {
+    const { isAppsScript } = getApiEndpoint();
+    if (!isAppsScript && !isStaticOnlyHost()) {
+      await authRestRequest('/api/auth/logout', 'POST', {}).catch(() => {});
+    } else if (getAuthToken()) {
       await apiRequest('logout', {}).catch(() => {});
     }
     setAuthToken(null);
     setCachedUser(null);
   },
 
-  async verifyEmail(verificationToken: string) {
-    return apiRequest<{ verified: boolean; email: string }>('verifyEmail', { verificationToken }, { skipAuth: true });
+  async verifyEmail(params: string | { verificationToken?: string; email?: string; code?: string }) {
+    const body = typeof params === 'string' ? { verificationToken: params } : params;
+    const { isAppsScript } = getApiEndpoint();
+    const res = !isAppsScript && !isStaticOnlyHost()
+      ? await authRestRequest<{ verified: boolean; user?: User }>('/api/auth/verify-email', 'POST', body)
+      : await apiRequest<{ verified: boolean; user?: User }>('verifyEmail', body);
+    if (res.success && res.data?.user) {
+      setCachedUser(res.data.user);
+    }
+    return res;
+  },
+
+  async resendVerification(email?: string) {
+    const { isAppsScript } = getApiEndpoint();
+    const body = email ? { email } : {};
+    return !isAppsScript && !isStaticOnlyHost()
+      ? authRestRequest<{
+          sent: boolean;
+          alreadyVerified?: boolean;
+          verificationToken?: string;
+          verificationCode?: string;
+          verificationUrl?: string;
+          user?: User;
+        }>('/api/auth/resend-verification', 'POST', body)
+      : apiRequest<{
+          sent: boolean;
+          alreadyVerified?: boolean;
+          verificationToken?: string;
+          verificationCode?: string;
+          verificationUrl?: string;
+          user?: User;
+        }>('resendVerification', body);
   },
 
   async requestPasswordReset(email: string) {
-    return apiRequest<{ requested: boolean; message: string; devResetToken?: string }>(
-      'requestPasswordReset',
-      { email },
-      { skipAuth: true }
-    );
+    const { isAppsScript } = getApiEndpoint();
+    return !isAppsScript && !isStaticOnlyHost()
+      ? authRestRequest<{ requested: boolean; message: string; devResetToken?: string }>(
+          '/api/auth/forgot-password',
+          'POST',
+          { email },
+          { skipAuth: true }
+        )
+      : apiRequest<{ requested: boolean; message: string; devResetToken?: string }>(
+          'requestPasswordReset',
+          { email },
+          { skipAuth: true }
+        );
   },
 
   async resetPassword(params: { email: string; resetToken: string; newPassword: string }) {
-    return apiRequest<{ reset: boolean }>('resetPassword', params, { skipAuth: true });
+    const { isAppsScript } = getApiEndpoint();
+    return !isAppsScript && !isStaticOnlyHost()
+      ? authRestRequest<{ reset: boolean }>('/api/auth/reset-password', 'POST', params, { skipAuth: true })
+      : apiRequest<{ reset: boolean }>('resetPassword', params, { skipAuth: true });
   },
 
   async updateProfile(params: {
@@ -566,9 +718,24 @@ export const apiClient = {
     currentPassword?: string;
     newPassword?: string;
   }) {
-    const res = await apiRequest<{ user: User }>('updateProfile', params);
+    const { isAppsScript } = getApiEndpoint();
+    const res = !isAppsScript && !isStaticOnlyHost()
+      ? await authRestRequest<{ user: User }>('/api/auth/account', 'PATCH', params)
+      : await apiRequest<{ user: User }>('updateProfile', params);
     if (res.success && res.data?.user) {
       setCachedUser(res.data.user);
+    }
+    return res;
+  },
+
+  async deleteAccount(currentPassword?: string) {
+    const { isAppsScript } = getApiEndpoint();
+    const res = !isAppsScript && !isStaticOnlyHost()
+      ? await authRestRequest<{ deleted: boolean }>('/api/auth/account', 'DELETE', { currentPassword })
+      : await apiRequest<{ deleted: boolean }>('deleteAccount', { currentPassword });
+    if (res.success) {
+      setAuthToken(null);
+      setCachedUser(null);
     }
     return res;
   },
@@ -633,8 +800,8 @@ export const apiClient = {
       emailDeliveryMode?: string;
       guestDownloadToken?: string;
     }>('verifyPayment', params);
-    if (res.success && getAuthToken()) {
-      // Refresh user session so purchasedNotes immediately updates for signed-in buyers
+    if (res.success) {
+      // Refresh user session so purchasedNotes immediately updates for signed-in buyers (cookie or memory token)
       await this.getCurrentSession();
     }
     return res;
@@ -642,7 +809,7 @@ export const apiClient = {
 
   async reconcilePayment(params: { orderId?: string; razorpayOrderId?: string }) {
     const res = await apiRequest('reconcilePayment', params);
-    if (res.success && getAuthToken()) {
+    if (res.success) {
       await this.getCurrentSession();
     }
     return res;

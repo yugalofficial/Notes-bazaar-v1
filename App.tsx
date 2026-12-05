@@ -10,6 +10,7 @@ import { NotesBazaarLogo } from './components/NotesBazaarLogo';
 import Home from './pages/Home';
 import Login from './pages/Login';
 import Register from './pages/Register';
+import ProtectedRoute from './components/ProtectedRoute';
 import { User } from './types';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from './utils/firebase';
@@ -24,6 +25,7 @@ const Shop = lazy(() => import('./pages/Shop'));
 const ProductDetail = lazy(() => import('./pages/ProductDetail'));
 const Checkout = lazy(() => import('./pages/Checkout'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
+const VerifyEmail = lazy(() => import('./pages/VerifyEmail'));
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
 const AdminLogin = lazy(() => import('./pages/AdminLogin'));
 const Membership = lazy(() => import('./pages/Membership'));
@@ -155,13 +157,9 @@ const AppShell: React.FC<{
             <Route
               path="/admin/*"
               element={
-                authChecking && !user ? (
-                  <RouteFallbackSpinner />
-                ) : user?.role === 'admin' ? (
-                  <AdminDashboard user={user} />
-                ) : (
-                  <Navigate to="/admin-login" replace />
-                )
+                <ProtectedRoute user={user} authChecking={authChecking} requireAdmin>
+                  {user ? <AdminDashboard user={user} /> : null}
+                </ProtectedRoute>
               }
             />
           </Routes>
@@ -193,9 +191,11 @@ const AppShell: React.FC<{
 
               <Route path="/login" element={user ? <Navigate to="/dashboard" replace /> : <Login />} />
               <Route path="/register" element={user ? <Navigate to="/dashboard" replace /> : <Register />} />
+              <Route path="/verify-email" element={<VerifyEmail user={user} />} />
               <Route path="/admin-login" element={<AdminLogin user={user} />} />
 
-              {/* Customer Dashboard & Dedicated Sub-Routes */}
+              {/* Protected Customer Dashboard & Account Management Routes */}
+              <Route path="/account" element={renderDashboardRoute('profile')} />
               <Route path="/dashboard" element={renderDashboardRoute('overview')} />
               <Route path="/dashboard/library" element={renderDashboardRoute('library')} />
               <Route path="/dashboard/orders" element={renderDashboardRoute('orders')} />
@@ -270,9 +270,11 @@ const App: React.FC = () => {
   }, []);
 
   const renderDashboardRoute = (initialSection?: 'overview' | 'library' | 'orders' | 'downloads' | 'profile' | 'support') => {
-    if (authChecking && !user) return <RouteFallbackSpinner />;
-    if (!user) return <Navigate to="/login" replace />;
-    return <Dashboard user={user} initialSection={initialSection} />;
+    return (
+      <ProtectedRoute user={user} authChecking={authChecking}>
+        {user ? <Dashboard user={user} initialSection={initialSection} /> : null}
+      </ProtectedRoute>
+    );
   };
 
   return (

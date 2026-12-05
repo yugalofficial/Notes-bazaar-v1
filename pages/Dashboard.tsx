@@ -15,6 +15,9 @@ import {
   Send,
   ArrowRight,
   Lock,
+  ShieldCheck,
+  MailWarning,
+  Trash2,
 } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import { User, LibraryItem, Order, DownloadRecord, SupportTicket } from '../types';
@@ -57,6 +60,12 @@ const Dashboard: React.FC<DashboardProps> = ({ user, initialSection = 'overview'
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
+
+  // Account verification & deactivation state
+  const [resendingVerify, setResendingVerify] = useState(false);
+  const [showDeactivateConfirm, setShowDeactivateConfirm] = useState(false);
+  const [deactivatePassword, setDeactivatePassword] = useState('');
+  const [deactivating, setDeactivating] = useState(false);
 
   // Support ticket form state
   const [ticketSubject, setTicketSubject] = useState('');
@@ -202,6 +211,42 @@ const Dashboard: React.FC<DashboardProps> = ({ user, initialSection = 'overview'
     }
   };
 
+  const handleResendVerification = async () => {
+    setResendingVerify(true);
+    setBanner(null);
+    const res = await apiClient.resendVerification(user.email);
+    setResendingVerify(false);
+    if (res.success) {
+      if (res.data?.verificationCode || res.data?.verificationToken) {
+        navigate('/verify-email', {
+          state: {
+            email: user.email,
+            verificationCode: res.data.verificationCode,
+            verificationToken: res.data.verificationToken,
+            verificationUrl: res.data.verificationUrl,
+          },
+        });
+      } else {
+        setBanner({ type: 'success', text: res.message || 'Verification email sent.' });
+      }
+    } else {
+      setBanner({ type: 'error', text: res.message || 'Could not resend verification email.' });
+    }
+  };
+
+  const handleDeactivateAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setDeactivating(true);
+    setBanner(null);
+    const res = await apiClient.deleteAccount(deactivatePassword || undefined);
+    setDeactivating(false);
+    if (res.success) {
+      navigate('/', { replace: true });
+    } else {
+      setBanner({ type: 'error', text: res.message || 'Could not deactivate account.' });
+    }
+  };
+
   const handleSubmitTicket = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmittingTicket(true);
@@ -239,7 +284,18 @@ const Dashboard: React.FC<DashboardProps> = ({ user, initialSection = 'overview'
           <h1 className="text-2xl sm:text-3xl font-extrabold font-heading text-slate-900 dark:text-white">
             Welcome, {user.displayName}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">{user.email}</p>
+          <div className="flex flex-wrap items-center gap-2 mt-1">
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">{user.email}</p>
+            {user.emailVerified ? (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 text-[11px] font-bold">
+                <ShieldCheck size={12} /> Verified
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 text-[11px] font-bold">
+                <MailWarning size={12} /> Unverified Email
+              </span>
+            )}
+          </div>
         </div>
         <div className="flex items-center gap-2.5">
           <Link
@@ -250,6 +306,36 @@ const Dashboard: React.FC<DashboardProps> = ({ user, initialSection = 'overview'
           </Link>
         </div>
       </div>
+
+      {!user.emailVerified && (
+        <div className="mb-6 p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-900/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-xs sm:text-sm text-amber-900 dark:text-amber-200">
+            <MailWarning size={18} className="shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+            <div>
+              <p className="font-bold">Verify your email address</p>
+              <p className="text-amber-800/80 dark:text-amber-300/80">
+                Confirm your email to protect your account, receive instant purchase receipts, and recover passwords.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleResendVerification}
+              disabled={resendingVerify}
+              className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+            >
+              {resendingVerify ? 'Sending...' : 'Verify Now'}
+            </button>
+            <Link
+              to="/verify-email"
+              className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-bold"
+            >
+              Enter Code
+            </Link>
+          </div>
+        </div>
+      )}
 
       {/* Responsive Tab Navigation */}
       <div className="flex items-center gap-2 overflow-x-auto pb-2 mb-6 border-b border-slate-200 dark:border-slate-800 no-scrollbar">
@@ -544,74 +630,159 @@ const Dashboard: React.FC<DashboardProps> = ({ user, initialSection = 'overview'
 
           {/* PROFILE */}
           {activeTab === 'profile' && (
-            <form
-              onSubmit={handleSaveProfile}
-              className="max-w-xl bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-5"
-            >
-              <h2 className="text-lg font-bold text-slate-900 dark:text-white">Account Profile &amp; Security</h2>
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold uppercase tracking-wider text-slate-500">Email</label>
-                <input
-                  type="email"
-                  disabled
-                  value={user.email}
-                  className="w-full px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-500"
-                />
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold uppercase tracking-wider text-slate-500">Display Name</label>
-                  <input
-                    type="text"
-                    required
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold uppercase tracking-wider text-slate-500">Phone</label>
-                  <input
-                    type="tel"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="+91 ..."
-                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm"
-                  />
-                </div>
-              </div>
-
-              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
-                <p className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                  <Lock size={13} /> Change Password (optional)
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <input
-                    type="password"
-                    value={currentPassword}
-                    onChange={(e) => setCurrentPassword(e.target.value)}
-                    placeholder="Current password"
-                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm"
-                  />
-                  <input
-                    type="password"
-                    minLength={8}
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="New password (min 8 chars)"
-                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm"
-                  />
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={savingProfile}
-                className="px-6 py-2.5 rounded-xl bg-slate-900 dark:bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm cursor-pointer disabled:opacity-60"
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <form
+                onSubmit={handleSaveProfile}
+                className="lg:col-span-7 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-5"
               >
-                {savingProfile ? 'Saving...' : 'Save Changes'}
-              </button>
-            </form>
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white">Account Profile &amp; Security</h2>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold uppercase tracking-wider text-slate-500">Email</label>
+                  <input
+                    type="email"
+                    disabled
+                    value={user.email}
+                    className="w-full px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-500"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-bold uppercase tracking-wider text-slate-500">Display Name</label>
+                    <input
+                      type="text"
+                      required
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-bold uppercase tracking-wider text-slate-500">Phone</label>
+                    <input
+                      type="tel"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="+91 ..."
+                      className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                    <Lock size={13} /> Change Password (optional)
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <input
+                      type="password"
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      placeholder="Current password"
+                      className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm"
+                    />
+                    <input
+                      type="password"
+                      minLength={8}
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="New password (min 8 chars)"
+                      className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={savingProfile}
+                  className="px-6 py-2.5 rounded-xl bg-slate-900 dark:bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm cursor-pointer disabled:opacity-60"
+                >
+                  {savingProfile ? 'Saving...' : 'Save Changes'}
+                </button>
+              </form>
+
+              <div className="lg:col-span-5 space-y-5">
+                <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+                  <h3 className="font-bold text-base text-slate-900 dark:text-white flex items-center gap-2">
+                    <ShieldCheck size={18} className="text-emerald-600" /> Security &amp; Session Status
+                  </h3>
+                  <dl className="space-y-2.5 text-xs sm:text-sm">
+                    <div className="flex items-center justify-between py-2 border-b border-slate-100 dark:border-slate-800">
+                      <dt className="text-slate-500">Email Verification</dt>
+                      <dd className={`font-bold ${user.emailVerified ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+                        {user.emailVerified ? 'Verified' : 'Pending'}
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between py-2 border-b border-slate-100 dark:border-slate-800">
+                      <dt className="text-slate-500">Session Protection</dt>
+                      <dd className="font-bold text-slate-900 dark:text-white">HttpOnly Cookie</dd>
+                    </div>
+                    <div className="flex items-center justify-between py-2">
+                      <dt className="text-slate-500">Account Role</dt>
+                      <dd className="font-bold uppercase text-slate-900 dark:text-white">{user.role}</dd>
+                    </div>
+                  </dl>
+                  {!user.emailVerified && (
+                    <button
+                      type="button"
+                      onClick={handleResendVerification}
+                      disabled={resendingVerify}
+                      className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs cursor-pointer disabled:opacity-60"
+                    >
+                      {resendingVerify ? 'Issuing code...' : 'Verify Email Address'}
+                    </button>
+                  )}
+                </div>
+
+                {user.role !== 'admin' && (
+                  <div className="bg-white dark:bg-slate-900 rounded-2xl border border-red-200/80 dark:border-red-900/40 p-6 space-y-3">
+                    <h3 className="font-bold text-sm text-red-700 dark:text-red-400 flex items-center gap-1.5">
+                      <Trash2 size={15} /> Deactivate Account
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Deactivating your account signs you out immediately and suspends portal sign-in.
+                    </p>
+                    {!showDeactivateConfirm ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowDeactivateConfirm(true)}
+                        className="px-4 py-2 rounded-xl border border-red-300 dark:border-red-800 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-bold cursor-pointer"
+                      >
+                        Request Deactivation
+                      </button>
+                    ) : (
+                      <form onSubmit={handleDeactivateAccount} className="space-y-3 pt-1">
+                        <input
+                          type="password"
+                          value={deactivatePassword}
+                          onChange={(e) => setDeactivatePassword(e.target.value)}
+                          placeholder="Confirm current password"
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs"
+                        />
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="submit"
+                            disabled={deactivating}
+                            className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                          >
+                            {deactivating ? 'Deactivating...' : 'Confirm Deactivate'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowDeactivateConfirm(false);
+                              setDeactivatePassword('');
+                            }}
+                            className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
           )}
 
           {/* SUPPORT */}
